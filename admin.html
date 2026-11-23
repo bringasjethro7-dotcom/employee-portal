@@ -1157,7 +1157,7 @@ body{background-attachment:initial !important}
             <th style="background:rgba(245,158,11,.04);">Conduct</th>
             <th style="background:rgba(245,158,11,.04);">Assessment</th>
             <th style="background:rgba(245,158,11,.04);">Innovation</th>
-            <th style="background:rgba(245,158,11,.04);">Team Sales</th>
+            <th style="background:rgba(245,158,11,.04);">Sales</th>
             <th>Overall</th>
           </tr></thead>
           <tbody id="sc-body"><tr><td colspan="12" class="es">Loading…</td></tr></tbody>
@@ -6293,7 +6293,7 @@ async function loadAdminScorecard(force) {
    on the wire. The server re-validates and refuses a bad set, so a typo cannot
    corrupt twenty people's rankings — but we still check before sending. */
 var SCW_LABELS = { productivity:'Productivity', activity:'Activity (graph)', quality:'Quality (QA)', attendance:'Attendance',
-  assessment:'Assessment', team_sales:'Team Sales', demerit:'Demerit',
+  assessment:'Assessment', team_sales:'Sales', demerit:'Demerit',
   innovation:'Innovation', results:'Results', csat:'CSAT' };
 var SCW_STATE = null;
 
@@ -8153,6 +8153,7 @@ async function openTeamSales(){
 window.openSalesBreakdown=function(){ openTeamSales(); };   // back-compat: any Team Sales cell opens the one-frame view
 function _renderTeamSales(d, label){
   var ov=document.getElementById('sales-bd'); if(!ov) return;
+  if(d && d.mode==='individual'){ return _renderIndivSales(d, label); }   // 23c: Nov 2026+
   var teams=d.teams||[];
   var warn='';
   if(!d.ranked){ warn='<div style="font-size:11.5px;color:#b45309;background:rgba(180,83,9,.08);border-radius:8px;padding:7px 10px;margin:8px 0;">'+(!teams.length?'No sales recorded for this month yet.':'Only one team has sales — no spread to rank, so no score this month.')+'</div>'; }
@@ -8186,6 +8187,31 @@ function _renderTeamSales(d, label){
       '<div style="font-size:11.5px;color:var(--t2);background:rgba(8,145,178,.06);border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:8px;">'+
         'Both cutoffs are <b>combined for the whole month</b>: Total Rev = '+c1+' + '+c2+'. <b>Net / head</b> = (Total Rev − Payroll) ÷ headcount. Teams are ranked by Net/head and stretched into a <b>50–100 score</b> — every VA on a team gets that team’s score.</div>'+
       warn + table +
+    '</div></div>';
+}
+/* 23c (Nov 2026+): INDIVIDUAL SALES — each project's net shared to the VAs who worked it by hours share. */
+function _renderIndivSales(d, label){
+  var ov=document.getElementById('sales-bd'); if(!ov) return;
+  var ppl=d.people||[];
+  var warn=(!ppl.length)?'No invoiced sales with logged hours this month yet.':(!d.ranked?'Only one VA has sales — no spread to rank yet.':'');
+  var rows=ppl.map(function(p){
+    var how=(p.parts||[]).map(function(x){ return '<span style="white-space:nowrap;text-transform:capitalize;">'+_ce(x.project)+' '+x.share+'% → '+_peso(x.net)+'</span>'; }).join(' · ');
+    return '<tr style="border-bottom:1px solid var(--border);">'+
+      '<td style="padding:6px 7px;">'+p.rank+'</td>'+
+      '<td style="padding:6px 7px;font-weight:600;">'+_ce(p.name)+'</td>'+
+      '<td style="padding:6px 7px;text-align:right;font-weight:700;">'+_peso(p.net)+'</td>'+
+      '<td style="padding:6px 7px;text-align:right;font-weight:800;color:#0891b2;">'+(p.score!=null?Number(p.score).toFixed(2):'—')+'</td>'+
+      '<td style="padding:6px 7px;font-size:11px;color:var(--t3);white-space:normal;">'+how+'</td></tr>';
+  }).join('');
+  ov.innerHTML='<div style="background:var(--card,#fff);border-radius:16px;max-width:900px;width:100%;max-height:90vh;overflow:auto;box-shadow:0 30px 80px -20px rgba(0,0,0,.5);">'+
+    '<div style="position:sticky;top:0;background:var(--card,#fff);border-bottom:1px solid var(--border);padding:16px 20px;display:flex;align-items:center;gap:10px;z-index:2;">'+
+      '<div style="font-size:16px;font-weight:800;color:var(--t1);flex:1;">Individual Sales · '+_ce(label||'')+'</div>'+
+      '<button class="bsm" onclick="_closeSalesBd()">Close</button></div>'+
+    '<div style="padding:16px 20px;">'+
+      '<div style="font-size:11.5px;color:var(--t2);background:rgba(8,145,178,.06);border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:8px;">'+
+        'From November each VA has their own sales score. For the month, every invoiced project’s <b>net</b> (revenue − payroll) is shared to the VAs who worked on it by their <b>share of its hours</b>. A VA’s individual sales = the total of their shares. VAs are ranked by it and stretched into a score; the top earner scores highest.</div>'+
+      (warn?'<div style="font-size:11.5px;color:#b45309;background:rgba(180,83,9,.08);border-radius:8px;padding:7px 10px;margin:8px 0;">'+warn+'</div>':'')+
+      (ppl.length?'<div style="overflow:auto;"><table style="width:100%;border-collapse:collapse;font-size:12px;"><thead><tr style="color:var(--t3);text-align:left;border-bottom:1px solid var(--border);"><th style="padding:5px 7px;">#</th><th style="padding:5px 7px;">VA</th><th style="padding:5px 7px;text-align:right;">Individual net</th><th style="padding:5px 7px;text-align:right;">Score</th><th style="padding:5px 7px;">How (project · hours share → net)</th></tr></thead><tbody>'+rows+'</tbody></table></div>':'')+
     '</div></div>';
 }
 // ── Award nominees: top-5 candidates per award; admin picks the winner ──
