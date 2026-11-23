@@ -880,20 +880,6 @@ body{background-attachment:initial !important}
         <div style="display:flex;gap:8px;"><button class="bsm" onclick="loadDashInvoices()" style="color:var(--o3);border-color:rgba(255,107,26,.3);">↻ Refresh</button></div>
       </div>
       <div id="dash-invoices"><div class="es">Loading…</div></div>
-      <!-- ROAD TO 20,000 HOURS — team milestone (mirrors the VA portal bar) -->
-      <div id="adm-ms20k" style="display:none;margin-top:1.4rem;padding:15px 20px 12px;border-radius:14px;border:1px solid rgba(255,107,26,.3);background:linear-gradient(160deg,rgba(255,107,26,.10),rgba(255,107,26,.02) 60%);">
-        <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:9px;">
-          <span id="adm-ms-label" style="font-family:'Sora',sans-serif;font-weight:800;font-size:12.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--t2);">🏁 ROAD TO <b style="color:var(--o3);">20,000</b> HOURS — WHOLE TEAM</span>
-          <span id="adm-ms-pct" style="font-family:'Sora',sans-serif;font-weight:800;font-size:18px;color:var(--o3);">—</span>
-        </div>
-        <div style="position:relative;height:13px;border-radius:999px;background:rgba(128,128,144,.18);">
-          <div id="adm-ms-fill" style="height:100%;width:0%;border-radius:999px;background:linear-gradient(90deg,#c3380a,#f1560f 45%,#ff7a29 75%,#ffb16a);box-shadow:0 0 14px -2px rgba(255,122,41,.5);transition:width 1.4s cubic-bezier(.2,.8,.2,1);"></div>
-        </div>
-        <div style="display:flex;justify-content:space-between;margin-top:8px;font-size:11.5px;color:var(--t3);">
-          <span><b id="adm-ms-cur" style="color:var(--t1);">—</b> hours logged · Sept 1 – Nov 30</span>
-          <span id="adm-ms-left"></span>
-        </div>
-      </div>
       <!-- Payslips block removed from the Dashboard overview per Jethro (2026-09) —
            the full Payslips tab remains the one place to review and pay. -->
       <div class="toolbar" style="margin-top:1.5rem;">
@@ -1904,29 +1890,6 @@ function jGet(url, ttl, timeout){
   });
 }
 function jBust(){ _jCache={}; try{ sessionStorage.removeItem('_jSnap'); }catch(e){} try{ adminFeed.lastBust=Date.now(); }catch(_f){} }   // a write just happened: the snapshot must be newer than this before it is trusted again
-/* ROAD TO 20,000 HOURS — fill the dashboard milestone bar (one cheap cached endpoint). */
-(function(){
-  function go(){
-    try{
-      try{ if(new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Manila'}).format(new Date()) > '2026-11-30') return; }catch(_d){}   /* Nov 4: the campaign ends Nov 30 */
-      /* AFX (Sep 24): raw fetch at 800ms competed with admin_bootstrap for a slot and was the
-         request Google 503'd. It is a vanity milestone bar — queue it, cache it 10 minutes. */
-      jGet(API+'?action=team_hours_total', 600000).then(function(r){return r.json();}).then(function(d){
-        if(!d||!d.ok) return;
-        var card=document.getElementById('adm-ms20k'); if(!card) return;
-        card.style.display='block';
-        var pct=Math.max(0,Math.min(100,d.pct||0));
-        document.getElementById('adm-ms-pct').textContent=(d.reached?'100':pct.toFixed(1))+'%';
-        document.getElementById('adm-ms-cur').textContent=Math.round(d.total).toLocaleString();
-        document.getElementById('adm-ms-left').textContent=d.reached?'🏆 MILESTONE REACHED!':(Math.max(0,Math.round(d.target-d.total)).toLocaleString()+' hrs to go');
-        if(d.reached){ document.getElementById('adm-ms-label').innerHTML='🏆 WE DID IT — <b style="color:#ffd23f;">20,000</b> HOURS!';
-          document.getElementById('adm-ms-fill').style.background='linear-gradient(90deg,#b8860b,#ffd23f 55%,#fff3c4)'; }
-        setTimeout(function(){ document.getElementById('adm-ms-fill').style.width=Math.max(2,pct)+'%'; },200);
-      }).catch(function(){});
-    }catch(e){}
-  }
-  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',function(){ setTimeout(go,6000); }); else setTimeout(go,6000);
-})();
 // Persist the hottest GET caches across reloads — the admin shell paints instantly on reopen,
 // then stale-while-revalidate refreshes in the background.
 (function(){ try{ var _s=JSON.parse(sessionStorage.getItem('_jSnap')||'{}'); Object.keys(_s).forEach(function(k){ if(!_jCache[k]) _jCache[k]=_s[k]; }); }catch(e){} })();
@@ -6591,7 +6554,7 @@ async function _scRenderRows(force) {
     var rows = (_sc && _sc.scorecards) ? _sc.scorecards : (Array.isArray(_sc) ? _sc : []);
     if(rows.length){
       _scPaint(rows);
-      try{ window._scAsOf=(_sc&&_sc.as_of)||null; }catch(_a){}
+      try{ window._scAsOf=(_sc&&_sc.as_of)||null; window._scOldest=(_sc&&_sc.oldest_at)||null; }catch(_a){}
       try{ localStorage.setItem(_scSnapKey(), JSON.stringify({ rows:rows, ts:Date.now() })); }catch(_e){}
       try{ _scBadge(); }catch(_b){}
     } else if(!tbody.children.length){
@@ -6643,7 +6606,7 @@ function scToolsPublish(month, force){
   return _scToolBusy;
 }
 function startScLive(){ stopScLive();
-  scLiveTimer = setInterval(function(){ if(document.hidden) return; _scRenderRows(); _scBadge(); }, 60000);
+  scLiveTimer = setInterval(function(){ if(document.hidden) return; _scRenderRows(); _scBadge(); }, 60000);   // 23a: fresh snapshot read every minute (cheap)
   /* SCORECARD-FIRST FETCHING (Aug 25, his ask): he watches this board for accuracy, so the
      full recompute runs every 10 MINUTES — fresh enough to trust, cheap enough to live with.
      LOAD LESSON (Aug 24 night) still applies: a recompute colliding with the shift-login
@@ -6653,8 +6616,9 @@ function startScLive(){ stopScLive();
   window._scForceTimer = setInterval(async function(){ if(document.hidden) return;
     if(_scRushHour()){ _scBadge(); return; }
     try{ await scToolsPublish(document.getElementById('sc-month-filter').value, true); }catch(_tp){}   // Oct 16: tool 50% fresh too
-    try{ await fetch(API+'?action=bust_scorecards&_='+Date.now()); try{ jBust(); }catch(_j){}
-         await _scRenderRows(true); window._scLastFull=Date.now(); _scBadge(); }catch(_e){}
+    /* 23a: no forced full recompute any more — that was the slow request that timed out. The server now
+       refreshes the snapshot 4 VAs at a time every 2 minutes; the 60-second read above picks it up. */
+    window._scLastFull=Date.now(); _scBadge();
   }, 600000);
   if(!window._scLastFull) window._scLastFull=Date.now();
   _scBadge();
@@ -6677,9 +6641,12 @@ function _scBadge(){
           : (window._scLastFull?new Date(window._scLastFull).toLocaleTimeString('en-US',{hour12:false}):'—');
   var msg;
   if(_scRushHour()){ msg='data as of '+asOf+' · auto-refresh paused (login rush) — use ↻ for fresh numbers'; }
+  else if(window._scOldest){
+    var oldM=Math.max(0, Math.round((Date.now()-Number(window._scOldest))/60000));
+    msg='updated '+asOf+' · every score is at most '+oldM+' min old · refreshes by itself';
+  }
   else{
-    var left=Math.max(0, 600000-(Date.now()-(window._scLastFull||Date.now())));
-    msg='data as of '+asOf+' · next full refresh in ≤'+Math.ceil(left/60000)+'m';
+    msg='data as of '+asOf+' · refreshing by itself';
   }
   var tr=window._scToolRes; if(tr && tr.at) msg+=' · tool scores '+new Date(tr.at).toLocaleTimeString('en-US',{hour12:false}).slice(0,5)+((tr.reddit&&tr.altr)?'':' ('+(!tr.reddit?'Reddit ':'')+(!tr.altr?'ALTR ':'')+'did not answer)');
   el.innerHTML='<span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:#16a34a;box-shadow:0 0 6px #16a34a;margin-right:5px;"></span>LIVE · '+msg;
