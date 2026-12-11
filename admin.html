@@ -1089,7 +1089,6 @@ body{background-attachment:initial !important}
           <span id="sc-final-state" style="font-size:11px;color:var(--t3);align-self:center;"></span>
           <button class="bsm" id="sc-reveal-btn" onclick="rankingsReveal()" style="color:#fff;background:linear-gradient(135deg,#ff6b1a,#e83d00);border-color:transparent;font-weight:700;"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px;flex:none"><rect x="3" y="7" width="18" height="14" rx="1"/><path d="M3 7l3-4M9 7l3-4M15 7l3-4"/></svg> Rankings Reveal</button>
           <button class="bsm" id="sc-ppt-btn" onclick="exportRankingsPptx()" style="color:#c2410c;border-color:rgba(255,107,26,.3);">▤ Rankings PPT</button>
-          <button class="bsm" id="sc-power-btn" onclick="scPowerToggle()" title="Tool Power multiplies each tool's Productivity · QA · Results (Reddit ×1.24 …). Switch it off for this month to count the tools raw." style="color:#7c3aed;border-color:rgba(124,58,237,.35);">Tool Power: …</button>
           <button class="bsm" id="sc-recompute-btn" onclick="recomputeScorecards()" title="Force-refresh all scores (clear the cache and recompute)">↻ Recompute</button>
           <span id="sc-live-badge" style="font-size:11px;color:var(--t3);margin-left:8px;white-space:nowrap;"></span>
           <button class="bsm" id="sc-teams-btn" onclick="openTeamSales()" style="color:#0e7490;border-color:rgba(8,145,178,.35);"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px;flex:none"><path d="M3 3v18h18"/><rect x="7" y="10" width="3" height="7"/><rect x="12" y="6" width="3" height="11"/><rect x="17" y="13" width="3" height="4"/></svg> Team Sales</button>
@@ -1682,7 +1681,7 @@ setTimeout(function(){ try{ admSessEnsure(); }catch(e){} }, 1500);
 /* ── ADMIN-ONLY READS (Oct 15) ── get_appeals, admin_bootstrap and resolve_appeal now answer only the admin (owner token or
    admin password). A console restored from "keep me signed in" with neither shows ONE bar to unlock it — never a surprise
    prompt on load. Typing the password there mints the owner token, which is kept on this device for 14 days. */
-var ADM_LOCKED_RE=/[?&]action=(admin_bootstrap|get_appeals|resolve_appeal|trk_repair|trk_events|face_admin_list|face_admin_decide|eod_admin)\b/;
+var ADM_LOCKED_RE=/[?&]action=(admin_bootstrap|get_appeals|resolve_appeal|trk_repair|trk_events|face_admin_list|face_admin_decide|eod_admin|cam_watch_list|cam_watch_set)\b/;
 var _admLockRetry=0;
 function admLocked(){
   if(ADM_SESS){ ADM_SESS=''; try{ sessionStorage.removeItem('adm_sess'); localStorage.removeItem('adm_sess_keep'); }catch(_e){} }   // expired or rotated token
@@ -2298,6 +2297,16 @@ async function loadProjectProgress(){
       photoOf[k]=(typeof convertDrive==='function')?convertDrive(e.photo||''):String(e.photo||'');
       keyByName[_nrm(e.full_name)]=k; }); }catch(_e){}
     var byVa={}; (d.rows||[]).forEach(function(row){ var k=String(row.employee_id).toLowerCase(); (byVa[k]=byVa[k]||[]).push(row); });
+    /* Dec 11 (Jeth: "Joana and Luke … should be under night shift"): the cards were one mixed list, so a night VA who opened the tool
+       at 7 PM sat at 0% among the morning team. Each card now goes under the VA's OWN shift, read from their latest time-in
+       (attendance, last 4 days) — the shift on duty is listed first. No time-in on record → "Shift not known yet". */
+    var shiftOf={};
+    try{
+      var _bd=String(d.date||fmtYMD(new Date())).slice(0,10), _t0=new Date(_bd+'T00:00:00');
+      var _ar=await jGet(API+'?action=get_attendance_all&from='+encodeURIComponent(fmtYMD(new Date(_t0.getTime()-3*86400000)))+'&to='+encodeURIComponent(fmtYMD(new Date(_t0.getTime()+86400000))), 120000, 30000);
+      var _ad=await _ar.json(), _last={};
+      ((_ad&&_ad.records)||[]).forEach(function(rec){ var id=String(rec.employee_id||'').toLowerCase(), dk=String(rec.date||'').slice(0,10), sh=String(rec.shift||'').toLowerCase(); if(!id||!dk||!sh) return; if(!_last[id]||dk>=_last[id]){ _last[id]=dk; shiftOf[id]=(sh==='night'?'night':'morning'); } });
+    }catch(_sa){}
     var keys=Object.keys(byVa);
     if(!keys.length){ grid.innerHTML='<div class="es">No individual progress yet today — bars appear as VAs work their tool boards (resets 8 AM PHT).</div>'; return; }
     var cards=keys.map(function(k){
@@ -2305,7 +2314,7 @@ async function loadProjectProgress(){
       return { k:k, rows:rows, avg:avg };
     }).sort(function(a,b){ return b.avg-a.avg; });
     var USVG='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>';
-    grid.innerHTML=cards.map(function(c){
+    var _card=function(c){
       var rk=c.k; if(!nameOf[rk] && keyByName[_nrm(c.k)]) rk=keyByName[_nrm(c.k)];   // ALTR pushes names, not IDs — match by name
       var nm=_ce(nameOf[rk]||c.rows[0].employee_id);
       var ph=photoOf[rk]||'';
@@ -2322,7 +2331,12 @@ async function loadProjectProgress(){
         '<div class="ivp-main"><div class="ivp-name">'+nm+'</div>'+bars+'</div>'+
         '<div class="ivp-pct'+(c.avg>=100?' full':'')+'">'+c.avg+'<small>%</small></div>'+
       '</div>';
-    }).join('');
+    };
+    cards.forEach(function(c){ var rk=c.k; if(!nameOf[rk] && keyByName[_nrm(c.k)]) rk=keyByName[_nrm(c.k)]; c.sh=shiftOf[rk]||''; });
+    var _ph=parseInt(new Intl.DateTimeFormat('en-GB',{ timeZone:'Asia/Manila', hour:'2-digit', hour12:false }).format(new Date()),10), _nightNow=(_ph>=19||_ph<7);
+    var _groups=_nightNow?[['night','Night shift'],['morning','Morning shift'],['','Shift not known yet']]:[['morning','Morning shift'],['night','Night shift'],['','Shift not known yet']];
+    grid.innerHTML=_groups.map(function(g){ var L=cards.filter(function(c){ return (c.sh||'')===g[0]; }); if(!L.length) return '';
+      return '<div class="ivp-sec">'+g[1]+'<span>'+L.length+' VA'+(L.length===1?'':'s')+'</span></div>'+L.map(_card).join(''); }).join('');
     var u=document.getElementById('pp-updated'); if(u) u.textContent='· updated '+new Date().toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'});
   }catch(e){ grid.innerHTML='<div class="es">Could not load — redeploy the Apps Script (po_va_progress).</div>'; }
 }
@@ -9218,6 +9232,8 @@ body{
 
 <style id="ivp-style">
 /* Individual progress — one long premium row per VA */
+#pp-grid .ivp-sec{ grid-column:1 / -1; display:flex; align-items:baseline; gap:8px; margin:10px 2px 0; font-weight:800; font-size:12px; letter-spacing:.07em; text-transform:uppercase; color:var(--t2); }
+#pp-grid .ivp-sec:first-child{ margin-top:0; } #pp-grid .ivp-sec span{ font-size:10.5px; font-weight:700; letter-spacing:0; text-transform:none; color:var(--t3); }
 #pp-grid .ivp-row{ grid-column:1 / -1; display:flex; align-items:center; gap:16px;
   background:var(--card); border:1px solid rgba(15,23,42,.06); border-radius:16px;
   padding:14px 20px; box-shadow:0 1px 2px rgba(15,23,42,.04), 0 10px 28px rgba(15,23,42,.06);
@@ -11580,7 +11596,7 @@ var WCAMA=(function(){
     if(keys!==S.keys || !box.querySelector('.wca-h')){
       S.keys=keys;
       box.innerHTML='<div class="wca-h"><b>On camera · working from home</b><span>'+(ids.length?ids.length+' timed in off the office network':'Nobody timed in off the office network right now')+'</span><span class="sp"></span>'+
-        '<button type="button" onclick="FACEA.open()">Faces</button><button type="button" onclick="WCAMA.log()">Camera log</button><button type="button" onclick="PAA.open()" style="background:linear-gradient(180deg,#ff8a3d,#f26716);color:#fff;border-color:transparent">Announce</button></div>'+
+        '<button type="button" onclick="CAMW.open()" title="Put a VA\'s portal on camera until a date (violations)">Camera watch</button><button type="button" onclick="FACEA.open()">Faces</button><button type="button" onclick="WCAMA.log()">Camera log</button><button type="button" onclick="PAA.open()" style="background:linear-gradient(180deg,#ff8a3d,#f26716);color:#fff;border-color:transparent">Announce</button></div>'+
         (ids.length?'<div class="wca-g">'+ids.map(function(e){ return '<div class="wca-t" data-e="'+E(e)+'"><div class="wca-v"><img alt="" style="display:none"><video class="wca-vid" muted autoplay playsinline style="display:none"></video><div class="wca-ph">Waiting for the picture…</div><span class="wca-old"></span><div class="wca-cd"></div></div>'+
           '<div class="wca-m"><b>'+E(nameOf(e, S.va[e].n))+'</b><div class="wca-s"><i></i><span></span></div><div class="wca-w"></div><span class="wca-x" style="display:none"></span></div></div>'; }).join('')+'</div>':'');
       ids.forEach(img);
@@ -11853,6 +11869,97 @@ var PAA=(function(){
 </script>
 <!-- JMB PA · ADMIN END -->
 
+<style id="camw-css">
+#camw{ position:fixed; inset:0; z-index:10050; background:rgba(15,17,34,.45); display:flex; align-items:flex-start; justify-content:center; padding:5vh 16px; overflow:auto; }
+#camw .cw-box{ width:100%; max-width:760px; background:#fff; border-radius:20px; padding:20px 22px; box-shadow:0 30px 80px -30px rgba(0,0,0,.5); font-family:inherit; color:#15172a; }
+#camw .cw-h{ display:flex; align-items:center; gap:10px; margin:0 0 6px; } #camw .cw-h b{ font-size:18px; font-weight:800; } #camw .cw-h .sp{ flex:1; }
+#camw button{ height:32px; padding:0 13px; border-radius:999px; border:1px solid rgba(17,19,34,.12); background:#fff; font:inherit; font-size:12.5px; font-weight:700; cursor:pointer; color:#4a4f66; }
+#camw button:hover{ border-color:#a855f7; color:#7c3aed; } #camw button:disabled{ opacity:.5; cursor:default; }
+#camw button.pri{ background:linear-gradient(180deg,#ff8a3d,#f26716); color:#fff; border-color:transparent; }
+#camw .cw-s{ font-size:12.5px; color:#6b7086; line-height:1.5; margin:0 0 12px; }
+#camw .cw-t{ font-size:12px; font-weight:800; letter-spacing:.06em; text-transform:uppercase; color:#8e93a8; margin:16px 0 8px; }
+#camw .cw-f{ display:grid; grid-template-columns:1fr 1fr; gap:10px; padding:12px; border:1px solid rgba(17,19,34,.08); border-radius:14px; background:#fafafe; }
+#camw .cw-f label{ display:flex; flex-direction:column; gap:4px; font-size:11.5px; font-weight:800; color:#6b7086; }
+#camw .cw-f select, #camw .cw-f input[type=text], #camw .cw-f input[type=datetime-local]{ height:34px; border-radius:10px; border:1px solid rgba(17,19,34,.14); padding:0 10px; font:inherit; font-size:13px; color:#15172a; background:#fff; }
+#camw .cw-f .full{ grid-column:1 / -1; } #camw .cw-q{ display:flex; gap:6px; flex-wrap:wrap; } #camw .cw-q button{ height:28px; padding:0 10px; }
+#camw .cw-f .cw-go{ grid-column:1 / -1; display:flex; align-items:center; gap:10px; } #camw .cw-f .cw-go .sp{ flex:1; }
+#camw .cw-row{ display:flex; align-items:center; gap:12px; padding:9px 12px; border-radius:12px; border:1px solid rgba(17,19,34,.08); margin-bottom:6px; font-size:13px; }
+#camw .cw-row .who{ font-weight:800; min-width:150px; } #camw .cw-row .meta{ flex:1; color:#4a4f66; } #camw .cw-row.past{ opacity:.6; }
+#camw .cw-chip{ display:inline-block; padding:2px 9px; border-radius:999px; font-size:11.5px; font-weight:800; background:rgba(242,103,22,.12); color:#c2410c; }
+#camw .cw-empty{ font-size:13px; color:#8e93a8; padding:6px 2px; }
+</style>
+<script id="camw-js">
+/* ══ CAMERA WATCH (Dec 12, Jeth: "Every violators will get their portal on cam … put the turning of camera for violators on the
+   admin console") ══ A VA on the list works with the camera on — at the office too — until the date set: the camera has to be
+   on to Start / Resume, and the timer stops when the face is off the camera or the eyes stay closed. Backend: cam_watch_list /
+   cam_watch_set (main backend 2026-12-12b, admin only). Nothing is deleted: Remove ends it now. */
+var CAMW=(function(){
+  var S={ d:null, busy:false };
+  function E(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){ return { '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]; }); }
+  function people(){ var L=[]; try{ L=(typeof emps!=='undefined' && Array.isArray(emps))?emps:[]; }catch(e){}
+    return L.filter(function(x){ var id=String(x.employee_id||'').toUpperCase(); return /^JMB\d{3}$/.test(id) && !/inactive|resign|terminat|offboard|separat|archiv/i.test(String(x.status||x.employment_status||'')); })
+      .map(function(x){ var s=String(x.full_name||x.employee_id); if(s.indexOf(',')>=0){ var p=s.split(','); s=((p[1]||'').trim()+' '+p[0].trim()).trim(); } return { id:String(x.employee_id).toUpperCase(), n:s }; })
+      .sort(function(a,b){ return a.n.localeCompare(b.n); }); }
+  function nameOf(id){ var p=people().filter(function(x){ return x.id===String(id||'').toUpperCase(); })[0]; return p?p.n:String(id||''); }
+  function when(t){ try{ return new Date(t).toLocaleString('en-US',{ timeZone:'Asia/Manila', weekday:'short', month:'short', day:'numeric', hour:'numeric', minute:'2-digit' }); }catch(e){ return String(t||''); } }
+  function left(t){ var ms=Date.parse(t)-Date.now(); if(!(ms>0)) return 'ended'; var h=Math.round(ms/36e5); return h<48 ? h+' h left' : Math.round(h/24)+' days left'; }
+  function call(q){ return fetch(API+'?action='+q+'&_='+Date.now()).then(function(r){ return r.json(); }); }
+  function pad(n){ return (n<10?'0':'')+n; }
+  function localVal(ms){ var d=new Date(ms); return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+'T'+pad(d.getHours())+':'+pad(d.getMinutes()); }
+  function close(){ var el=document.getElementById('camw'); if(el) el.remove(); }
+  function box(inner){ var el=document.getElementById('camw'); if(el) el.innerHTML='<div class="cw-box">'+inner+'</div>'; }
+  function render(){
+    var d=S.d||{}, act=d.active||[], past=d.past||[], ppl=people(), on={}; act.forEach(function(r){ on[String(r.employee_id).toUpperCase()]=1; });
+    var keep=(function(){ var v={}; ['cw-emp','cw-until','cw-why'].forEach(function(id){ var e=document.getElementById(id); if(e) v[id]=e.value; }); var n=document.getElementById('cw-notify'); v.n=n?n.checked:true; return v; })();
+    box('<div class="cw-h"><b>Camera watch</b><span class="sp"></span><button type="button" data-a="reload">Reload</button><button type="button" data-a="close">Close</button></div>'+
+      '<p class="cw-s">Put a VA\'s portal on camera for a set time, for example after a violation. Until the end time, at the office or at home: the camera has to be on to start or resume the timer, and the timer stops when their face is off the camera or their eyes stay closed. It ends by itself. The VA sees the end time in the portal.</p>'+
+      '<div class="cw-f">'+
+        '<label>VA<select id="cw-emp"><option value="">Choose a VA…</option>'+ppl.map(function(x){ return '<option value="'+E(x.id)+'"'+(keep['cw-emp']===x.id?' selected':'')+'>'+E(x.n)+' · '+E(x.id)+(on[x.id]?' (on camera now)':'')+'</option>'; }).join('')+'</select></label>'+
+        '<label>Until (your time)<input type="datetime-local" id="cw-until" value="'+E(keep['cw-until']||localVal(Date.now()+2*864e5))+'"></label>'+
+        '<div class="cw-q full"><span class="cw-s" style="margin:0;align-self:center">Quick:</span><button type="button" data-q="1">1 day</button><button type="button" data-q="2">2 days</button><button type="button" data-q="3">3 days</button><button type="button" data-q="7">1 week</button></div>'+
+        '<label class="full">Reason (the VA sees it)<input type="text" id="cw-why" maxlength="300" placeholder="e.g. Caught sleeping while working" value="'+E(keep['cw-why']||'')+'"></label>'+
+        '<div class="cw-go"><label style="flex-direction:row;align-items:center;gap:6px;font-weight:700;color:#4a4f66"><input type="checkbox" id="cw-notify"'+(keep.n===false?'':' checked')+'> Send the VA a portal notification</label><span class="sp"></span><button type="button" class="pri" data-a="add"'+(S.busy?' disabled':'')+'>Put on camera</button></div>'+
+      '</div>'+
+      '<div class="cw-t">On camera now ('+act.length+')</div>'+(act.length?act.map(function(r){ return '<div class="cw-row"><span class="who">'+E(nameOf(r.employee_id))+'<br><span style="font-weight:600;color:#8e93a8;font-size:11.5px">'+E(r.employee_id)+'</span></span>'+
+        '<span class="meta"><span class="cw-chip">until '+E(when(r.until))+'</span> · '+E(left(r.until))+(r.reason?'<br>'+E(r.reason):'')+'</span>'+
+        '<button type="button" data-a="ext" data-id="'+E(r.id)+'" data-u="'+E(r.until)+'">+1 day</button><button type="button" data-a="clear" data-id="'+E(r.id)+'" data-n="'+E(nameOf(r.employee_id))+'">Remove</button></div>'; }).join(''):'<div class="cw-empty">Nobody.</div>')+
+      '<div class="cw-t">Earlier</div>'+(past.length?past.slice(0,15).map(function(r){ return '<div class="cw-row past"><span class="who">'+E(nameOf(r.employee_id))+'</span><span class="meta">'+E(when(r.starts_at))+' → '+E(when(r.cleared_at||r.until))+(r.cleared_at?' · removed early':'')+(r.reason?' · '+E(r.reason):'')+'</span></div>'; }).join(''):'<div class="cw-empty">None.</div>'));
+  }
+  function load(){
+    call('cam_watch_list').then(function(d){
+      if(d && d.error==='UNAUTHORIZED'){ try{ admLocked(); }catch(e){} box('<p class="cw-s">Your admin sign-in on this device has expired. Use “Enter admin password” at the top, then open Camera watch again.</p>'); return; }
+      if(!d || !d.ok){ box('<div class="cw-h"><b>Camera watch</b><span class="sp"></span><button type="button" data-a="close">Close</button></div><p class="cw-s">Could not load the list'+(d&&d.error?': '+E(d.error):'')+'. The main backend needs version 2026-12-12b.</p>'); return; }
+      S.d=d; render();
+    }).catch(function(){ box('<p class="cw-s">Could not reach the backend. Try again.</p>'); });
+  }
+  function add(){
+    var emp=(document.getElementById('cw-emp')||{}).value, u=(document.getElementById('cw-until')||{}).value, why=((document.getElementById('cw-why')||{}).value||'').trim(), nt=(document.getElementById('cw-notify')||{}).checked;
+    if(!emp){ alert('Choose a VA.'); return; } var ms=Date.parse(u); if(isNaN(ms) || ms<=Date.now()){ alert('Pick an end time in the future.'); return; }
+    if(!confirm('Put '+nameOf(emp)+'\'s portal on camera until '+when(ms)+'?')) return;
+    S.busy=true; render();
+    call('cam_watch_set&op=add&employee_id='+encodeURIComponent(emp)+'&until='+encodeURIComponent(new Date(ms).toISOString())+'&reason='+encodeURIComponent(why)+'&notify='+(nt?'1':'0')).then(function(r){
+      S.busy=false; if(r && r.ok){ var w=document.getElementById('cw-why'); if(w) w.value=''; var s=document.getElementById('cw-emp'); if(s) s.value=''; load(); } else { alert('Could not save: '+((r&&(r.message||r.error))||'no answer')); render(); }
+    }).catch(function(){ S.busy=false; alert('Could not reach the backend.'); render(); });
+  }
+  function op(btn){
+    var a=btn.getAttribute('data-a'), id=btn.getAttribute('data-id');
+    if(a==='clear'){ if(!confirm('End camera watch for '+btn.getAttribute('data-n')+' now?')) return; btn.disabled=true; call('cam_watch_set&op=clear&id='+encodeURIComponent(id)).then(function(r){ if(!(r&&r.ok)) alert('Could not save: '+((r&&(r.message||r.error))||'no answer')); load(); }); }
+    if(a==='ext'){ var u=Math.max(Date.parse(btn.getAttribute('data-u'))||0, Date.now())+864e5; btn.disabled=true; call('cam_watch_set&op=extend&id='+encodeURIComponent(id)+'&until='+encodeURIComponent(new Date(u).toISOString())).then(function(r){ if(!(r&&r.ok)) alert('Could not save: '+((r&&(r.message||r.error))||'no answer')); load(); }); }
+  }
+  function open(){
+    var el=document.getElementById('camw'); if(!el){ el=document.createElement('div'); el.id='camw'; document.body.appendChild(el); }
+    box('<p class="cw-s">Loading…</p>');
+    el.onclick=function(ev){
+      if(ev.target===el){ close(); return; }
+      var q=ev.target.closest && ev.target.closest('button[data-q]'); if(q){ var i=document.getElementById('cw-until'); if(i) i.value=localVal(Date.now()+parseInt(q.getAttribute('data-q'),10)*864e5); return; }
+      var b=ev.target.closest && ev.target.closest('button[data-a]'); if(!b) return; var a=b.getAttribute('data-a');
+      if(a==='close') close(); else if(a==='reload') load(); else if(a==='add') add(); else op(b);
+    };
+    load();
+  }
+  return { open:open, _render:render, _S:S };
+})();
+</script>
 <style id="facea-css">
 #facea{ position:fixed; inset:0; z-index:10050; background:rgba(15,17,34,.45); display:flex; align-items:flex-start; justify-content:center; padding:5vh 16px; overflow:auto; }
 #facea .fa-box{ width:100%; max-width:860px; background:#fff; border-radius:20px; padding:20px 22px; box-shadow:0 30px 80px -30px rgba(0,0,0,.5); font-family:inherit; color:#15172a; }
@@ -11947,26 +12054,7 @@ var FACEA=(function(){
 })();
 </script>
 <script>
-/* Nov 24 (Jeth): TOOL POWER switch for the selected month (backend 24a sc_power_set / get_sc_weights.tool_power). */
-var _scPowerOn=null;
-async function scPowerLoad(){
-  var b=document.getElementById('sc-power-btn'); if(!b) return;
-  var mk=String((document.getElementById('sc-month-filter')||{}).value||'').slice(0,7);
-  if(!mk || mk<'2026-10'){ b.style.display='none'; return; } b.style.display='';
-  try{ var d=await (await fetch(API+'?action=get_sc_weights&month='+encodeURIComponent(mk)+'&_='+Date.now())).json();
-    _scPowerOn=(d && d.tool_power!==undefined)?!!d.tool_power:null;
-    b.textContent='Tool Power: '+(_scPowerOn===null?'needs backend 24a':(_scPowerOn?'ON':'OFF')); }catch(e){ b.textContent='Tool Power: ?'; }
-}
-async function scPowerToggle(){
-  if(_scPowerOn===null){ await scPowerLoad(); if(_scPowerOn===null) return; }
-  var mk=String((document.getElementById('sc-month-filter')||{}).value||'').slice(0,7), on=!_scPowerOn;
-  if(!confirm('Turn Tool Power '+(on?'ON':'OFF')+' for '+mk+'?\n\n'+(on?'Tool scores will be multiplied again (Reddit x1.24 ...).':'Every tool score will count raw (no multiplier).')+' Scores refresh over the next minutes.')) return;
-  try{ var d=await (await fetch(API+'?action=sc_power_set&month='+encodeURIComponent(mk)+'&on='+(on?1:0)+'&sess='+encodeURIComponent(ADM_SESS||'')+'&_='+Date.now())).json();
-    if(d && d.ok){ _scPowerOn=on; try{ toast('Tool Power '+(on?'ON':'OFF')+' for '+mk+'.'); }catch(_t){} scPowerLoad(); try{ recomputeScorecards(); }catch(_r){} }
-    else alert('Could not change it: '+((d&&d.error)||'unknown')); }catch(e){ alert('Connection error.'); }
-}
-document.addEventListener('change', function(ev){ if(ev.target && ev.target.id==='sc-month-filter') scPowerLoad(); });
-setTimeout(scPowerLoad, 4000);
+/* Nov 24 (Jeth): Tool Power feature removed. */
 </script>
 </body>
 </html>
