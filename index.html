@@ -27262,7 +27262,7 @@ async function wfhSubmit(btn){
    hard-refresh — "I uploaded it twice and nothing changed." Now every open tab checks the
    server every 10 minutes; when a new build is detected it reloads itself — immediately if
    no task timer is running, or the moment the timer stops (never mid-task). */
-var PORTAL_BUILD='2026-12-12-A';
+var PORTAL_BUILD='2026-12-12-B';
 (function(){
   var pending=false;
   setInterval(function(){
@@ -34972,6 +34972,9 @@ var TA=(function(){
    this browser; a VA who was offline during the update sees it on their next sign-in. Add an entry here (newest
    first) with every build that changes something a VA will notice. */
 var PORTAL_NOTES=[
+  { build:'2026-12-12-B', version:'2026.12.12b', date:'December 12, 2026',
+    summary:'Portal on camera for work-rule violations.',
+    items:[ 'A VA who breaks a work rule, like sleeping while working, can have their portal put on camera for a set time, at the office or at home.', 'While it is on, the camera must be on to start or resume the timer. The timer stops if your face is off the camera or your eyes stay closed.', 'The camera box shows until when it applies.' ] },
   { build:'2026-12-12-A', version:'2026.12.12a', date:'December 12, 2026',
     summary:'The race to the top is on your dashboard.',
     items:[ 'Your greeting card now shows your live scorecard tier: Gold (ranks 1 to 5), Silver (6 to 10), Bronze (11 to 15) or Iron (16 and below).', 'Your photo sits on the bar, with how close you are to the next tier. In Gold, it shows how close you are to the top spot.', 'The small chips show your tier for each day this month. Only your tier is shown, never a score or a rank.' ] },
@@ -36006,6 +36009,7 @@ html body.app-authed #wcam-tile.on{ display:block; position:absolute; left:14px;
 #wcam-tile .wc-o:hover{ background:#fff; }
 #wcam-tile .wc-off .wc-o2{ margin-top:2px; color:#cbd5e1; font:700 10.5px/1.3 Inter,system-ui,sans-serif; text-decoration:underline; cursor:pointer; }
 #wcam-tile[data-v="0"] .wc-top .wc-o{ display:none; }
+#wcam-tile.watch [data-o]{ display:none !important; }
 #wcam-tile .wc-off{ position:absolute; inset:0; display:none; flex-direction:column; align-items:center; justify-content:center; gap:5px; text-align:center; padding:12px;
   color:#e9e6f5; font:600 11.5px/1.4 Inter,system-ui,sans-serif; background:radial-gradient(120% 90% at 50% 0%, rgba(255,107,26,.22), #0d0c13 70%); }
 #wcam-tile .wc-off b{ font-size:13px; color:#fff; }
@@ -36092,7 +36096,20 @@ var WCAM = (function(){
   /* Nov 22 (Jeth): the work-from-home camera is removed for everyone — never needed, never starts, never stops a timer.
      Face ID at Start/Resume and in-shift follows (it only runs when the camera is needed). */
   var WCAM_OFF=true;
-  function camPass(){ if(WCAM_OFF) return true; var u=CAM_PASS[String(me()||'').toUpperCase()]; return !!u && Date.now()<u; }
+  /* Dec 12 (Jeth): "Every violators will get their portal on cam" — the CAMERA WATCH LIST (Supabase cam_watch, read with
+     rpc cam_watch_me). A VA on it works with every work-from-home camera rule ON, at the office too, until the date set:
+     camera on to Start / Resume, no face → warning → the timer stops, eyes closed (anti-sleep) → warning → the timer stops. */
+  function camForced(){ var w=S.watch; if(w===undefined){ try{ w=S.watch=JSON.parse(localStorage.getItem('wcam_watch_'+me())||'null'); }catch(e){ w=S.watch=null; } } return !!(w && w.until && Date.now()<w.until); }
+  function watchLoad(force){
+    var id=me(); if(!/^JMB\d{3}$/.test(id)) return Promise.resolve();
+    if(!force && S.wFor===id && Date.now()-(S.wAt||0)<180000) return Promise.resolve();
+    S.wFor=id; S.wAt=Date.now();
+    return Promise.race([ fetch(SUPA_URL+'/rest/v1/rpc/cam_watch_me', { method:'POST', headers:{ apikey:SUPA_KEY, Authorization:'Bearer '+SUPA_KEY, 'Content-Type':'application/json' }, body:JSON.stringify({ p_emp:id }) })
+      .then(function(r){ return r.ok ? r.json() : null; }).then(function(d){ if(d===null) return; var row=Array.isArray(d)?d[0]:d; S.watch=(row && row.until) ? { until:Date.parse(row.until), reason:String(row.reason||'') } : null;
+        try{ localStorage.setItem('wcam_watch_'+id, JSON.stringify(S.watch)); }catch(e){} }).catch(function(){}), sleep(6000) ]);
+  }
+  function watchUntil(){ try{ return new Date(S.watch.until).toLocaleString('en-US', { timeZone:'Asia/Manila', weekday:'short', month:'short', day:'numeric', hour:'numeric', minute:'2-digit' }); }catch(e){ return ''; } }
+  function camPass(){ if(camForced()) return false; if(WCAM_OFF) return true; var u=CAM_PASS[String(me()||'').toUpperCase()]; return !!u && Date.now()<u; }
   function ssGet(k){ try{ return sessionStorage.getItem(k+me()); }catch(e){ return null; } }
   function ssSet(k, v){ try{ if(v===null) sessionStorage.removeItem(k+me()); else sessionStorage.setItem(k+me(), v); }catch(e){} }
   function explicit(){ if(ssGet('wcam_wfh_')==='1') return true; try{ return localStorage.getItem('wcam_wfhday_'+me())===day(); }catch(e){ return false; } }
@@ -36100,6 +36117,7 @@ var WCAM = (function(){
   function offSave(){ ssSet('wcam_off_', S.offSince?JSON.stringify({ s:S.offSince, n:S.offN }):null); }
   function setNeed(need, why, ip, how){
     if(need && camPass()) need=false;
+    if(!need && camForced()){ if(!S.need){ S.need=true; ssSet('wcam_need2_', '1'); paint(); } return; }   // Dec 12: on the camera watch list → stays on
     S.need=need; ssSet('wcam_need2_', need?'1':'0');
     if(need) log('cam_need', S.offSince?Math.round((Date.now()-S.offSince)/1000):0, (why+' · '+(ip||'no IP')+' · '+how).slice(0,280));
     else { log('cam_release', 0, ('office network · '+(ip||'no IP')).slice(0,280)); stop('office'); }
@@ -36129,6 +36147,8 @@ var WCAM = (function(){
   async function refresh(){
     var id=me(); if(!id) return null;
     if(id==='ADMIN'){ S.known=true; S.need=false; S.lastRef=Date.now(); return null; }
+    await watchLoad();
+    if(camForced()){ S.known=true; S.lastRef=Date.now(); if(!S.need){ S.need=true; ssSet('wcam_need2_', '1'); log('cam_need', 0, ('camera watch list until '+watchUntil()+' · '+(S.watch.reason||'')).slice(0,280)); paint(); } return null; }
     if(camPass()){ S.known=true; S.lastRef=Date.now(); if(S.need) setNeed(false, 'CAM_PASS', '', ''); return null; }
     if(S._rp) return S._rp;
     S._rp=(async function(){
@@ -36149,6 +36169,7 @@ var WCAM = (function(){
   }
   /* "I'm at the office": check again now; if it still is not the office, show the address the laptop is using */
   async function officeCheck(){
+    if(camForced()){ toast('📷 Your portal is on camera until '+watchUntil()+' — the camera stays on, at the office too.'); return; }
     if(S._oc) return; S._oc=true;
     toast('🛰 Checking the network this laptop is on…');
     try{
@@ -36454,13 +36475,15 @@ var WCAM = (function(){
     else if(S.face===true || S.detFail){ s='ok'; lbl=run?'On camera':'On camera · timer off'; }
     else { s='wait'; lbl='Checking…'; }
     t.setAttribute('data-s', s); t.setAttribute('data-v', live?'1':'0'); t.classList.toggle('warn', !!S.warnKind);
+    var fw=camForced(); t.classList.toggle('watch', fw);
     var set=function(id, v){ var e=document.getElementById(id); if(e && e.textContent!==v) e.textContent=v; };
     set('wc-lbl', lbl);
+    if(fw) set('wc-who', 'On camera until '+watchUntil());
     var adm=document.getElementById('wc-adm'); if(adm) adm.style.display=(live && watching())?'':'none';
     if(S.warnKind){ set('wc-cd-n', String(Math.max(0, Math.ceil((S.warnUntil-Date.now())/1000)))); set('wc-cd-t', S.warnKind==='cam'?'Camera off':(S.warnKind==='id'?'Not you on camera':(S.warnKind==='eyes'?'Eyes closed':'No face on camera'))); }
     if(!live){
       set('wc-off-t', S.st==='denied'?'Camera blocked':(S.st==='nocam'?'No camera found':(S.st==='virtual'?'Virtual camera not allowed':(S.st==='starting'?'Starting camera…':'Camera needed'))));
-      set('wc-off-s', S.st==='denied'?'Allow the camera: click the camera icon in the address bar → Allow.':(S.st==='nocam'?'Plug in a webcam, then click here.':'Working from home: keep your camera on while you work.'));
+      set('wc-off-s', S.st==='denied'?'Allow the camera: click the camera icon in the address bar → Allow.':(S.st==='nocam'?'Plug in a webcam, then click here.':(fw?('Your portal is on camera until '+watchUntil()+'. Keep your camera on while you work.'):'Working from home: keep your camera on while you work.')));
       set('wc-off-b', S.st==='starting'?'Please wait…':(S.st==='denied'?'Try again':'Turn on camera'));
     }
   }
@@ -36479,13 +36502,14 @@ var WCAM = (function(){
             virtual:['Use your real webcam','The portal found only a virtual camera'+(S.virt?' (<b>'+esc(S.virt)+'</b>)':'')+'. Working from home, the timer needs your own webcam — virtual cameras (OBS, ManyCam, Snap Camera…) are not allowed. Close that app, plug in or turn on your webcam, then press <b>Try again</b>.'],
             notoffice:['This laptop is not on the office network', (ip?'The portal sees this laptop on the internet address <b>'+esc(ip)+'</b>, which is not the office internet.':'The portal could not confirm the office network from this laptop just now.')+
               ' If you are at the office: turn off any VPN or proxy (browser extensions too), make sure the laptop is on the office Wi-Fi and not a phone hotspot, then press <b>Check again</b>. If it still says this, tell the admin. They can see this check in the camera log.'] }[kind]||['Camera',''];
+    if(camForced()){ T=[T[0], String(T[1]).replace(/Working from home, /g, 'Your portal is on camera until '+esc(watchUntil())+': ')]; }   // Dec 12: camera watch list
     var busy=(kind==='checking'||kind==='loading'), vid=(S.stream && kind!=='denied' && kind!=='nocam' && kind!=='notoffice');
     el.innerHTML='<div class="wg" role="dialog" aria-modal="true"><div class="wg-t">📷 '+esc(T[0])+'</div><p class="wg-s">'+T[1]+'</p>'+
       (vid?'<div class="wg-v"><video muted autoplay playsinline></video><i class="wg-ring"></i></div>':'')+
       '<div class="wg-b">'+(busy?'':'<button type="button" class="wg-sec" data-a="close">Close</button>')+
-      (busy?'':(kind==='notoffice'?'<button type="button" class="wg-pri" data-a="office">Check again</button>':'<button type="button" class="wg-sec" data-a="office">I\'m at the office</button>'))+
+      (busy||camForced()?'':(kind==='notoffice'?'<button type="button" class="wg-pri" data-a="office">Check again</button>':'<button type="button" class="wg-sec" data-a="office">I\'m at the office</button>'))+
       ((kind==='denied'||kind==='nocam'||kind==='error'||kind==='virtual')?'<button type="button" class="wg-pri" data-a="retry">Try again</button>':'')+'</div>'+
-      '<p class="wg-s" style="font-size:11.5px;margin:12px 0 0;color:#94a3b8">Working from home, your camera is shared with the admin while you work. The face check runs on this computer and nothing is recorded.</p></div>';
+      '<p class="wg-s" style="font-size:11.5px;margin:12px 0 0;color:#94a3b8">'+(camForced()?'While your portal is on camera':'Working from home')+', your camera is shared with the admin while you work. The face check runs on this computer and nothing is recorded.</p></div>';
     if(vid){ try{ var v=el.querySelector('video'); v.srcObject=S.stream; var p=v.play(); if(p&&p.catch) p.catch(function(){}); }catch(e){} }
     el.onclick=function(ev){ var b=ev.target.closest && ev.target.closest('button[data-a]'); if(!b) return;
       if(b.getAttribute('data-a')==='close') gateClose();
@@ -36522,7 +36546,7 @@ var WCAM = (function(){
   /* ── the clock: a worker keeps ticking with the tab in the background ── */
   async function tick(){
     var id=me();
-    if(id!==S.emp){ S.emp=id; S.known=false; S.lastRef=0; S.need=false; S.offSince=0; S.offN=0;
+    if(id!==S.emp){ S.emp=id; S.known=false; S.lastRef=0; S.need=false; S.offSince=0; S.offN=0; S.watch=undefined; S.wAt=0; S.wFor='';
       try{ S.need=!!id && sessionStorage.getItem('wcam_need2_'+id)==='1' && !camPass(); var o=JSON.parse(sessionStorage.getItem('wcam_off_'+id)||'null'); if(o && o.s && Date.now()-o.s<2*3600*1000){ S.offSince=o.s; S.offN=o.n||1; } }catch(e){} }
     if(!authed()){ if(S.stream) stop('signout'); if(S.ch) chDown(); paint(); return; }
     try{ camBeat(); }catch(_cb){}   // Nov 7f: the server's camera rule
