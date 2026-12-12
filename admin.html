@@ -1271,6 +1271,7 @@ body{background-attachment:initial !important}
             <button class="bsm" onclick="addInvLine()" style="color:var(--o3);border-color:rgba(255,107,26,.3);">+ Add line</button>
           </span>
           <span id="wl-xlist" style="font-size:11px;color:var(--t2);"></span>
+          <button class="bsm" onclick="HADJ.open()" title="Add hours to a VA for a date, project and task. Paid and shown in their portal; never counted in the scorecard or the tools." style="color:#7c3aed;border-color:rgba(124,58,237,.35);font-weight:600;">+ Hours adjustment</button>
           <button class="bsm" onclick="wlSyncNow()" title="Push hand edits made in the WorkLog Google Sheet (categories, tags, hours, removed rows) into the console — invoices and payslips also do this automatically" style="color:#2563eb;border-color:rgba(37,99,235,.35);">⟳ Sync sheet edits</button> <span id="wl-sync-st" style="font-size:11px;color:var(--t3);"></span>
           <button class="bsm" onclick="generateInvoice()" style="color:#fff;background:var(--o3);border-color:var(--o3);font-weight:600;"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px;"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>Generate Invoice</button>
           <button class="bsm" onclick="exportWorkLogCSV()"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>Export CSV</button>
@@ -1386,6 +1387,7 @@ body{background-attachment:initial !important}
           </label>
           <label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" id="pg-idle"> include idle hours</label>
           <button class="bsm" onclick="pgPreview()" style="color:var(--o3);border-color:rgba(255,107,26,.35);">Preview</button>
+          <button class="bsm" onclick="HADJ.open()" title="Add hours to a VA for a date, project and task. Paid and shown in their portal; never counted in the scorecard or the tools." style="color:#7c3aed;border-color:rgba(124,58,237,.35);font-weight:600;">+ Hours adjustment</button>
           <button class="bsm" id="pg-save" onclick="pgGenerate()" style="display:none;color:#fff;background:var(--o3);border-color:var(--o3);font-weight:600;"><svg viewBox=\"0 0 24 24\" width=\"15\" height=\"15\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" style=\"vertical-align:-2px\"><polyline points=\"20 6 9 17 4 12\"/></svg> Generate &amp; save all</button>
           <button class="bsm" id="pg-disb" onclick="pgDisburse()" style="display:none;color:#34d399;border-color:rgba(52,211,153,.4);font-weight:600;">Disbursement list</button>
         </div>
@@ -1681,7 +1683,7 @@ setTimeout(function(){ try{ admSessEnsure(); }catch(e){} }, 1500);
 /* ── ADMIN-ONLY READS (Oct 15) ── get_appeals, admin_bootstrap and resolve_appeal now answer only the admin (owner token or
    admin password). A console restored from "keep me signed in" with neither shows ONE bar to unlock it — never a surprise
    prompt on load. Typing the password there mints the owner token, which is kept on this device for 14 days. */
-var ADM_LOCKED_RE=/[?&]action=(admin_bootstrap|get_appeals|resolve_appeal|trk_repair|trk_events|face_admin_list|face_admin_decide|eod_admin|cam_watch_list|cam_watch_set)\b/;
+var ADM_LOCKED_RE=/[?&]action=(admin_bootstrap|get_appeals|resolve_appeal|trk_repair|trk_events|face_admin_list|face_admin_decide|eod_admin|cam_watch_list|cam_watch_set|hour_adj_list|hour_adj_set)\b/;
 var _admLockRetry=0;
 function admLocked(){
   if(ADM_SESS){ ADM_SESS=''; try{ sessionStorage.removeItem('adm_sess'); localStorage.removeItem('adm_sess_keep'); }catch(_e){} }   // expired or rotated token
@@ -4449,6 +4451,7 @@ async function generateInvoice(){
   var groups={}, _catOf=invCatResolver((wlRows||[]).concat(_carRows), project);
   (wlRows||[]).concat(_carRows).forEach(function(w){
     if((w.status||'recorded')!=='recorded') return;
+    if(/^adj-/i.test(String(w.entry_id||w.clockify_id||''))) return;   // Dec 12: pay-only hours adjustment — never on a client invoice
     if((w.project||'').toLowerCase()!==project.toLowerCase()) return;
     var cat=_catOf(w);
     var key=cat.toLowerCase();
@@ -4555,7 +4558,7 @@ async function invCatTrend(project, curCut, curRaw){
   var names={}, cols=cuts.map(function(cc,i){
     var d=res[i], m={}, _cf=invCatResolver((d&&d.worklog)||[], project);
     ((d&&d.worklog)||[]).forEach(function(w){
-      if((w.status||'recorded')!=='recorded') return; if(String(w.project||'').toLowerCase()!==pl) return;
+      if((w.status||'recorded')!=='recorded') return; if(String(w.project||'').toLowerCase()!==pl) return; if(/^adj-/i.test(String(w.entry_id||w.clockify_id||''))) return;
       var nm=_cf(w), k=nm.toLowerCase(); if(!names[k]) names[k]=nm;
       m[k]=(m[k]||0)+(parseFloat(w.hours)||0); });
     return { label:pholdFmt(cc.from)+'–'+parseInt(cc.to.slice(8),10), m:m, ok:!!(d&&d.worklog) };
@@ -5140,7 +5143,7 @@ async function invoiceCopy(id, hint){
     (dp.projects||[]).forEach(function(p){ if(p.rate===''||p.rate==null||isNaN(parseFloat(p.rate))) return; var rr=parseFloat(p.rate), pk0=(p.project||'').toLowerCase(), ck0=pk0+'|'+(p.category||'').toLowerCase();
       if(rateByCat[ck0]===undefined) rateByCat[ck0]=rr; if(projRate[pk0]===undefined) projRate[pk0]=rr; }); }catch(e){}
   var groups={}, catOf=invCatResolver(rows, project), pk=project.toLowerCase();
-  rows.forEach(function(w){ if((w.status||'recorded')!=='recorded') return; if((w.project||'').toLowerCase()!==pk) return;
+  rows.forEach(function(w){ if((w.status||'recorded')!=='recorded') return; if((w.project||'').toLowerCase()!==pk) return; if(/^adj-/i.test(String(w.entry_id||w.clockify_id||''))) return;
     var c=catOf(w), k=c.toLowerCase(); if(!groups[k]) groups[k]={category:c, hours:0}; groups[k].hours+=parseFloat(w.hours)||0; });
   var raw=Object.keys(groups).map(function(k){ return groups[k]; }).filter(function(l){ return l.hours>0.004; });
   if(!raw.length){ alert('No recorded work-log hours for '+project+' between '+from+' and '+to+', so invoice '+(inv.invoice_no||'')+' cannot be rebuilt.'); return; }
@@ -11958,6 +11961,141 @@ var CAMW=(function(){
     load();
   }
   return { open:open, _render:render, _S:S };
+})();
+</script>
+<style id="hadj-css">
+#hadj{ position:fixed; inset:0; z-index:10050; background:rgba(15,17,34,.45); display:flex; align-items:flex-start; justify-content:center; padding:5vh 16px; overflow:auto; }
+#hadj .hj-box{ width:100%; max-width:820px; background:#fff; border-radius:20px; padding:20px 22px; box-shadow:0 30px 80px -30px rgba(0,0,0,.5); font-family:inherit; color:#15172a; }
+#hadj .hj-h{ display:flex; align-items:center; gap:10px; margin:0 0 6px; } #hadj .hj-h b{ font-size:18px; font-weight:800; } #hadj .hj-h .sp{ flex:1; }
+#hadj button{ height:32px; padding:0 13px; border-radius:999px; border:1px solid rgba(17,19,34,.12); background:#fff; font:inherit; font-size:12.5px; font-weight:700; cursor:pointer; color:#4a4f66; }
+#hadj button:hover{ border-color:#7c3aed; color:#6d28d9; } #hadj button:disabled{ opacity:.5; cursor:default; }
+#hadj button.pri{ background:linear-gradient(180deg,#8b5cf6,#6d28d9); color:#fff; border-color:transparent; }
+#hadj .hj-s{ font-size:12.5px; color:#6b7086; line-height:1.55; margin:0 0 12px; }
+#hadj .hj-t{ font-size:12px; font-weight:800; letter-spacing:.06em; text-transform:uppercase; color:#8e93a8; margin:16px 0 8px; display:flex; align-items:center; gap:8px; }
+#hadj .hj-t input{ height:28px; border-radius:999px; border:1px solid rgba(17,19,34,.14); padding:0 10px; font:inherit; font-size:12px; text-transform:none; letter-spacing:0; font-weight:600; margin-left:auto; width:190px; }
+#hadj .hj-f{ display:grid; grid-template-columns:repeat(6,1fr); gap:10px; padding:12px; border:1px solid rgba(17,19,34,.08); border-radius:14px; background:#fafafe; }
+#hadj .hj-f label{ display:flex; flex-direction:column; gap:4px; font-size:11.5px; font-weight:800; color:#6b7086; grid-column:span 2; }
+#hadj .hj-f label.w3{ grid-column:span 3; } #hadj .hj-f label.w1{ grid-column:span 1; } #hadj .hj-f label.w4{ grid-column:span 4; }
+#hadj .hj-f select, #hadj .hj-f input[type=text], #hadj .hj-f input[type=date], #hadj .hj-f input[type=number]{ height:34px; border-radius:10px; border:1px solid rgba(17,19,34,.14); padding:0 10px; font:inherit; font-size:13px; color:#15172a; background:#fff; min-width:0; }
+#hadj .hj-go{ grid-column:1 / -1; display:flex; align-items:center; gap:10px; flex-wrap:wrap; } #hadj .hj-go .sp{ flex:1; }
+#hadj .hj-go label.ck{ flex-direction:row; align-items:center; gap:6px; font-weight:700; color:#4a4f66; font-size:12.5px; }
+#hadj .hj-sum{ grid-column:1 / -1; font-size:12.5px; color:#4a4f66; background:#f3f0ff; border-radius:10px; padding:8px 10px; line-height:1.5; }
+#hadj .hj-row{ display:flex; align-items:center; gap:12px; padding:9px 12px; border-radius:12px; border:1px solid rgba(17,19,34,.08); margin-bottom:6px; font-size:13px; }
+#hadj .hj-row .d{ font-weight:800; min-width:56px; color:#15172a; } #hadj .hj-row .who{ font-weight:800; min-width:140px; } #hadj .hj-row .meta{ flex:1; color:#4a4f66; line-height:1.45; }
+#hadj .hj-row .h{ font-weight:800; font-variant-numeric:tabular-nums; min-width:62px; text-align:right; } #hadj .hj-row.gone{ opacity:.55; } #hadj .hj-row.gone .h{ text-decoration:line-through; }
+#hadj .hj-chip{ display:inline-block; padding:1px 8px; border-radius:999px; font-size:11px; font-weight:800; background:rgba(124,58,237,.1); color:#6d28d9; margin-left:6px; }
+#hadj .hj-chip.bill{ background:rgba(242,103,22,.12); color:#c2410c; } #hadj .hj-chip.gone{ background:rgba(100,116,139,.14); color:#475569; }
+#hadj .hj-empty{ font-size:13px; color:#8e93a8; padding:6px 2px; }
+@media (max-width:700px){ #hadj .hj-f{ grid-template-columns:1fr 1fr; } #hadj .hj-f label, #hadj .hj-f label.w3, #hadj .hj-f label.w1, #hadj .hj-f label.w4{ grid-column:span 1; } #hadj .hj-row{ flex-wrap:wrap; } }
+</style>
+<script id="hadj-js">
+/* ══ HOURS ADJUSTMENT (Dec 12 2026, Jeth: "an hour adjustment on my admin console … add hours to specific VAs in a specific
+   project or task in a specific date … will reflect on their portal, but will not include on the tool for the scorecard") ══
+   Owner only (main backend 2026-12-12c: hour_adj_list / hour_adj_set). Each adjustment is one work-log row: the VA sees it
+   ("Hours adjustment by admin") and it is paid, but no scorecard or tool calculation uses it. Always billed to the client
+   (Jeth, Dec 12) — the client invoice includes it. Remove never deletes: the row is rejected (out of pay). */
+var HADJ=(function(){
+  var S={ d:null, tp:null, busy:false, q:'' };
+  function E(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){ return { '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]; }); }
+  function people(){ var L=[]; try{ L=(typeof emps!=='undefined' && Array.isArray(emps))?emps:[]; }catch(e){}
+    return L.filter(function(x){ var id=String(x.employee_id||'').toUpperCase(); return /^JMB\d{3}$/.test(id) && !/inactive|resign|terminat|offboard|separat|archiv/i.test(String(x.status||x.employment_status||'')); })
+      .map(function(x){ var s=String(x.full_name||x.employee_id); if(s.indexOf(',')>=0){ var p=s.split(','); s=((p[1]||'').trim()+' '+p[0].trim()).trim(); } return { id:String(x.employee_id).toUpperCase(), n:s }; })
+      .sort(function(a,b){ return a.n.localeCompare(b.n); }); }
+  function nameOf(id, fb){ var p=people().filter(function(x){ return x.id===String(id||'').toUpperCase(); })[0]; if(p) return p.n; var s=String(fb||id||''); if(s.indexOf(',')>=0){ var q=s.split(','); s=((q[1]||'').trim()+' '+q[0].trim()).trim(); } return s; }
+  function today(){ return new Date(Date.now()+8*3600e3).toISOString().slice(0,10); }
+  function dfmt(d){ try{ var x=new Date(String(d).slice(0,10)+'T12:00:00'); if(isNaN(x)) return String(d||''); return x.toLocaleDateString('en-US',{ month:'short', day:'numeric' }); }catch(e){ return String(d||''); } }
+  function hm(mins){ mins=Math.round(mins||0); var h=Math.floor(mins/60), m=mins%60; return h ? (h+' h'+(m?' '+m+' m':'')) : (m+' m'); }
+  function idle(p){ return /^idle/i.test(String(p||'').trim()); }
+  function call(q){ return fetch(API+'?action='+q+'&_='+Date.now()).then(function(r){ return r.json(); }); }
+  function tpLoad(){ if(S.tp) return Promise.resolve(S.tp);
+    return fetch(API+'?action=get_tracker_projects').then(function(r){ return r.json(); }).then(function(d){ S.tp=((d&&d.projects)||[]).filter(function(p){ return p.project && !idle(p.project); }); return S.tp; }).catch(function(){ S.tp=[]; return S.tp; }); }
+  function projects(){ var seen={}, out=[]; (S.tp||[]).forEach(function(p){ var k=String(p.project).trim(); if(!k||seen[k.toLowerCase()]) return; seen[k.toLowerCase()]=1; out.push({ k:k, on:String(p.active||'yes').toLowerCase()!=='no' }); });
+    return out.sort(function(a,b){ return (b.on-a.on) || a.k.localeCompare(b.k); }); }
+  function same(a,b){ return String(a||'').trim().toLowerCase()===String(b||'').trim().toLowerCase(); }
+  function cats(pj){ var seen={}, out=[]; (S.tp||[]).forEach(function(p){ if(!same(p.project,pj)) return; var c=String(p.category||'').trim(); if(c && !seen[c.toLowerCase()]){ seen[c.toLowerCase()]=1; out.push(c); } }); return out.sort(); }
+  function tasks(pj, cat){ var seen={}, out=[]; (S.tp||[]).forEach(function(p){ if(!same(p.project,pj)) return; if(cat && !same(p.category,cat)) return; var t=String(p.task||'').trim(); if(t && !seen[t.toLowerCase()]){ seen[t.toLowerCase()]=1; out.push(t); } }); return out.sort(); }
+  function close(){ var el=document.getElementById('hadj'); if(el) el.remove(); }
+  function box(inner){ var el=document.getElementById('hadj'); if(el) el.innerHTML='<div class="hj-box">'+inner+'</div>'; }
+  var LAST={};
+  function keep(){ var o={}, any=false; ['hj-emp','hj-date','hj-proj','hj-cat','hj-task','hj-h','hj-m','hj-why'].forEach(function(id){ var e=document.getElementById(id); if(e){ o[id]=e.value; any=true; } }); o.bill=true; if(!any) return Object.assign({}, LAST); LAST=o; return o; }
+  function mins(K){ return (parseInt(K['hj-h'],10)||0)*60+(parseInt(K['hj-m'],10)||0); }
+  function summary(K){ var emp=K['hj-emp'], mn=mins(K);
+    if(!emp || !K['hj-proj'] || !(mn>0)) return 'Pick a VA, a project and the time to add.';
+    return '<b>'+E(hm(mn))+'</b> for <b>'+E(nameOf(emp))+'</b> on <b>'+E(dfmt(K['hj-date']))+'</b> · '+E([K['hj-proj'],K['hj-cat'],K['hj-task']].filter(Boolean).join(' › '))+
+      '<br>Shows in their portal and is paid with that day. Not counted in the scorecard or any tool. '+'<b>The client invoice will include it.</b>'; }
+  function render(){
+    var K=keep(), ppl=people(), P=projects(), d=S.d||{}, rows=(d.rows||[]);
+    if(!K['hj-date']) K['hj-date']=today(); if(K['hj-h']==null || K['hj-h']==='') K['hj-h']='0'; if(K['hj-m']==null || K['hj-m']==='') K['hj-m']='0';
+    var q=S.q.trim().toLowerCase(), list=rows.filter(function(r){ if(!q) return true; return (nameOf(r.employee_id, r.full_name)+' '+r.employee_id+' '+r.project+' '+(r.category||'')+' '+(r.task||'')+' '+(r.reason||'')).toLowerCase().indexOf(q)>=0; });
+    var live=rows.filter(function(r){ return !r.removed_at; }), tot=live.reduce(function(a,r){ return a+(parseInt(r.minutes,10)||Math.round((parseFloat(r.hours)||0)*60)); },0);
+    box('<div class="hj-h"><b>Hours adjustment</b><span class="sp"></span><button type="button" data-a="reload">Reload</button><button type="button" data-a="close">Close</button></div>'+
+      '<p class="hj-s">Add time to a VA for a date, project and task, for example after a tool outage or work done off the timer. It shows in their portal as “Hours adjustment by admin” and is paid with that day. It is never counted in the scorecard or any tool (productivity, activity, tool time, huddle, flags), and it does not need an End of Day. Only you can add or remove it.</p>'+
+      '<div class="hj-f">'+
+        '<label class="w3">VA<select id="hj-emp"><option value="">Choose a VA…</option>'+ppl.map(function(x){ return '<option value="'+E(x.id)+'"'+(K['hj-emp']===x.id?' selected':'')+'>'+E(x.n)+' · '+E(x.id)+'</option>'; }).join('')+'</select></label>'+
+        '<label class="w3">Date (the work day)<input type="date" id="hj-date" max="'+today()+'" value="'+E(K['hj-date'])+'"></label>'+
+        '<label>Project<select id="hj-proj"><option value="">Choose a project…</option>'+P.map(function(p){ return '<option value="'+E(p.k)+'"'+(K['hj-proj']===p.k?' selected':'')+'>'+E(p.k)+(p.on?'':' (ended)')+'</option>'; }).join('')+'</select></label>'+
+        '<label>Category<input type="text" id="hj-cat" list="hj-cats" placeholder="optional" value="'+E(K['hj-cat']||'')+'"><datalist id="hj-cats">'+cats(K['hj-proj']).map(function(c){ return '<option value="'+E(c)+'">'; }).join('')+'</datalist></label>'+
+        '<label>Task<input type="text" id="hj-task" list="hj-tasks" placeholder="optional" value="'+E(K['hj-task']||'')+'"><datalist id="hj-tasks">'+tasks(K['hj-proj'], K['hj-cat']).map(function(t){ return '<option value="'+E(t)+'">'; }).join('')+'</datalist></label>'+
+        '<label class="w1">Hours<input type="number" id="hj-h" min="0" max="16" step="1" value="'+E(K['hj-h'])+'"></label>'+
+        '<label class="w1">Minutes<input type="number" id="hj-m" min="0" max="59" step="1" value="'+E(K['hj-m'])+'"></label>'+
+        '<label class="w4">Reason (for your records; the VA does not see it)<input type="text" id="hj-why" maxlength="300" placeholder="e.g. Tool was down 2–4 PM, sourced on paper" value="'+E(K['hj-why']||'')+'"></label>'+
+        '<div class="hj-sum" id="hj-sum">'+summary(K)+'</div>'+
+        '<div class="hj-go"><span class="hj-chip bill">billed to the client</span><span class="sp"></span><button type="button" class="pri" data-a="add"'+(S.busy?' disabled':'')+'>'+(S.busy?'Saving…':'Add hours')+'</button></div>'+
+      '</div>'+
+      '<div class="hj-t">Recent adjustments · '+live.length+' active · '+E(hm(tot))+'<input type="text" id="hj-q" placeholder="Filter by VA, project, reason" value="'+E(S.q)+'"></div>'+
+      (list.length?list.slice(0,120).map(function(r){ var mn=parseInt(r.minutes,10)||Math.round((parseFloat(r.hours)||0)*60), gone=!!r.removed_at;
+        return '<div class="hj-row'+(gone?' gone':'')+'"><span class="d">'+E(dfmt(r.date))+'</span><span class="who">'+E(nameOf(r.employee_id, r.full_name))+'<br><span style="font-weight:600;color:#8e93a8;font-size:11.5px">'+E(r.employee_id)+'</span></span>'+
+          '<span class="meta">'+E([r.project,r.category,r.task].filter(Boolean).join(' › '))+(r.billable?'<span class="hj-chip bill">billed</span>':'<span class="hj-chip">pay only</span>')+(gone?'<span class="hj-chip gone">removed '+E(dfmt(r.removed_at))+'</span>':'')+(r.reason?'<br><span style="color:#8e93a8">'+E(r.reason)+'</span>':'')+'</span>'+
+          '<span class="h">'+E(hm(mn))+'</span>'+(gone?'':'<button type="button" data-a="rm" data-id="'+E(r.entry_id||r.id)+'" data-n="'+E(nameOf(r.employee_id, r.full_name)+' · '+dfmt(r.date)+' · '+hm(mn))+'">Remove</button>')+'</div>'; }).join(''):'<div class="hj-empty">'+(rows.length?'Nothing matches.':'None yet.')+'</div>'));
+  }
+  function fail(msg){ box('<div class="hj-h"><b>Hours adjustment</b><span class="sp"></span><button type="button" data-a="close">Close</button></div><p class="hj-s">'+msg+'</p>'); }
+  function load(){
+    Promise.all([ call('hour_adj_list'), tpLoad() ]).then(function(res){ var d=res[0];
+      if(d && d.error==='UNAUTHORIZED'){ try{ admLocked(); }catch(e){} fail('Your admin sign-in on this device has expired. Use “Enter admin password” at the top, then open Hours adjustment again.'); return; }
+      if(!d || !d.ok){ fail('Could not load the list'+(d&&(d.message||d.error)?': '+E(d.message||d.error):'')+'. The main backend needs version 2026-12-12c.'); return; }
+      S.d=d; render();
+    }).catch(function(){ fail('Could not reach the backend. Try again.'); });
+  }
+  function add(){
+    var K=keep(), mn=mins(K), why=String(K['hj-why']||'').trim();
+    if(!K['hj-emp']){ alert('Choose a VA.'); return; } if(!/^\d{4}-\d{2}-\d{2}$/.test(K['hj-date']||'') || K['hj-date']>today()){ alert('Pick today or an earlier date.'); return; }
+    if(!K['hj-proj']){ alert('Choose a project.'); return; } if(!(mn>=1) || mn>16*60){ alert('Add between 1 minute and 16 hours.'); return; }
+    if(why.length<3){ alert('Write the reason.'); return; }
+    if(!confirm('Add '+hm(mn)+' to '+nameOf(K['hj-emp'])+' on '+dfmt(K['hj-date'])+'?\n'+[K['hj-proj'],K['hj-cat'],K['hj-task']].filter(Boolean).join(' › ')+'\n\nPaid and shown in their portal. Not counted in the scorecard or the tools. '+'The client invoice will include it.')) return;
+    S.busy=true; render();
+    call('hour_adj_set&op=add&employee_id='+encodeURIComponent(K['hj-emp'])+'&date='+encodeURIComponent(K['hj-date'])+'&project='+encodeURIComponent(K['hj-proj'])+'&category='+encodeURIComponent(K['hj-cat']||'')+'&task='+encodeURIComponent(K['hj-task']||'')+
+      '&h='+(parseInt(K['hj-h'],10)||0)+'&m='+(parseInt(K['hj-m'],10)||0)+'&reason='+encodeURIComponent(why)+'&bill=1').then(function(r){
+      S.busy=false;
+      if(r && r.ok){ LAST['hj-h']='0'; LAST['hj-m']='0'; LAST['hj-why']=''; ['hj-h','hj-m','hj-why'].forEach(function(id){ var e=document.getElementById(id); if(e) e.value=(id==='hj-why'?'':'0'); });
+        try{ jBust(); }catch(_b){} if(typeof toast==='function') toast('Added '+hm(r.minutes)+' for '+nameOf(K['hj-emp'])+(r.mirrored===false?' — the portal copy catches up within 30 min':''));
+        load(); }
+      else { alert('Could not save: '+((r&&(r.message||r.error))||'no answer')); render(); }
+    }).catch(function(){ S.busy=false; alert('Could not reach the backend.'); render(); });
+  }
+  function rm(btn){
+    var id=btn.getAttribute('data-id'), note=prompt('Remove this adjustment?\n'+btn.getAttribute('data-n')+'\n\nThe hours leave their portal and pay (nothing is deleted). Note (optional):','');
+    if(note===null) return; btn.disabled=true;
+    call('hour_adj_set&op=remove&entry_id='+encodeURIComponent(id)+'&note='+encodeURIComponent(note||'')).then(function(r){ if(!(r&&r.ok)) alert('Could not remove: '+((r&&(r.message||r.error))||'no answer')); try{ jBust(); }catch(_b){} load(); })
+      .catch(function(){ alert('Could not reach the backend.'); load(); });
+  }
+  function open(){
+    var el=document.getElementById('hadj'); if(!el){ el=document.createElement('div'); el.id='hadj'; document.body.appendChild(el); }
+    LAST={}; box('<p class="hj-s">Loading…</p>');
+    el.onclick=function(ev){
+      if(ev.target===el){ close(); return; }
+      var b=ev.target.closest && ev.target.closest('button[data-a]'); if(!b) return; var a=b.getAttribute('data-a');
+      if(a==='close') close(); else if(a==='reload') load(); else if(a==='add') add(); else if(a==='rm') rm(b);
+    };
+    el.onchange=function(ev){ var t=ev.target; if(!t || !t.id) return;
+      if(t.id==='hj-proj'){ var c=document.getElementById('hj-cat'), k=document.getElementById('hj-task'); if(c) c.value=''; if(k) k.value=''; render(); return; }
+      if(t.id==='hj-cat'){ render(); return; }
+      var s=document.getElementById('hj-sum'); if(s) s.innerHTML=summary(keep()); };
+    el.oninput=function(ev){ var t=ev.target; if(!t) return;
+      if(t.id==='hj-q'){ S.q=t.value; render(); var q=document.getElementById('hj-q'); if(q){ q.focus(); try{ q.setSelectionRange(q.value.length,q.value.length); }catch(_s){} } return; }
+      var s=document.getElementById('hj-sum'); if(s) s.innerHTML=summary(keep()); };
+    load();
+  }
+  return { open:open, _render:render, _S:S, _hm:hm };
 })();
 </script>
 <style id="facea-css">

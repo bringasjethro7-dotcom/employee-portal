@@ -9008,10 +9008,6 @@ function renderDashboard(data) {
      lunch is announced wherever they happen to be. */
   setTimeout(function(){ try { AUL.start(); } catch(e) {} }, 2500);
 
-  /* ── WAKE ORA ──
-     The hero card is visible by now, so the rim has something to glow around.
-     Deliberately after the login reveal so her first breath is not lost in it. */
-  setTimeout(function(){ try { Ora.boot(); } catch(e) {} }, 1200);
 
   // ── HERO SECTION ──
   const hero = document.getElementById('dashboard-hero');
@@ -9519,7 +9515,6 @@ function submitLeadDemerit(){
 
 function switchTab(name, btn) {
   try { if (name !== 'live') empLiveStop(); } catch(e) {}
-  try { Ora.screen = name; Ora.onScreen(); } catch(e) {}   // Ora answers about THIS screen
   document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
   document.querySelectorAll('.tab-btn').forEach(b   => b.classList.remove('active'));
   document.getElementById('tab-' + name).classList.add('active');
@@ -10276,7 +10271,7 @@ async function _assessResolveFam(){
     var to=y+'-'+String(mo).padStart(2,'0')+'-'+String(dd).padStart(2,'0');
     var r=await fetch(APPS_SCRIPT_URL+'?action=get_worklog&employee_id='+encodeURIComponent(id)+'&from='+from+'&to='+to+'&_='+Date.now());
     var d=await r.json(); var hrs={};
-    ((d&&d.worklog)||[]).forEach(function(w){ var f=_assessFamOf(w.project); if(!f) return; hrs[f]=(hrs[f]||0)+(parseFloat(w.hours)||0); });
+    ((d&&d.worklog)||[]).forEach(function(w){ if(typeof _isAdjW==='function' && _isAdjW(w)) return; var f=_assessFamOf(w.project); if(!f) return; hrs[f]=(hrs[f]||0)+(parseFloat(w.hours)||0); });
     var best='', bh=0; Object.keys(hrs).forEach(function(k){ if(hrs[k]>bh){ bh=hrs[k]; best=k; } });
     if(best && ((typeof SOP_BANKS!=='undefined' && SOP_BANKS[best]) || ASSESS_PROJ[best])) _asProjFam=best;
   }catch(e){}
@@ -12049,7 +12044,8 @@ function loadRecentWL(){
           var hrs=parseFloat(w.hours)||0;
           var st=String(w.appeal_status||'').toLowerCase();
           var badge = st==='pending'?' · <span style="color:#f59e0b;font-weight:700;">pending review</span>':(st==='approved'?' · <span style="color:#34d399;">approved</span>':(st==='rejected'?' · <span style="color:#f87171;">not approved</span>':''));
-          var actions = st==='pending'
+          var _adjW = _isAdjW(w); if(_adjW) badge=' · <span style="color:#7c3aed;font-weight:700;">Hours adjustment by admin</span>';
+          var actions = _adjW ? '' : st==='pending'
             ? '<span style="font-size:11px;color:var(--text-3);">pending…</span>'
             : '<button onclick="rwlAppeal(\'retag\',\''+encodeURIComponent(id2)+'\',\''+encodeURIComponent(label)+'\')" style="background:#fff7ed;color:#b45309;border:1px solid #fed7aa;border-radius:8px;padding:6px 11px;font-size:11.5px;font-weight:700;cursor:pointer;">Re-tag</button>';
           html+='<div style="display:flex;align-items:center;gap:8px;padding:9px 11px;margin-bottom:6px;border-radius:10px;background:#ffffff;border:1px solid var(--border);">'+
@@ -13615,7 +13611,11 @@ async function backfillVolume(encId, encLabel, encCurrent){
 }
 // Build the volume cell for a worklog row — the output is always tap-to-edit
 // (shows the current value with a pencil, or a "add missing output" prompt if blank).
+/* Dec 12 (Jeth): hours the admin adds (entry id adj-… / adjb-…, get_worklog adj:"1") are paid like any other entry, but
+   they are not a timer session: no output box, no re-tag — just a plain line so the VA knows where they came from. */
+function _isAdjW(w){ return !!w && (String(w.adj||'')==='1' || /^adjb?-/i.test(String(w.entry_id||w.clockify_id||''))); }
 function _volCellHtml(w){
+  if (_isAdjW(w)) return '<div class="cfy-entry-project" style="color:#7c3aed;font-weight:600">Hours adjustment by admin' + (w.status === 'rejected' ? ' · removed' : '') + '</div>';
   if (w.status === 'rejected') return '';
   var id = String(w.clockify_id || w.entry_id || '');
   if (!id) return _wHasVol(w) ? '<div class="cfy-entry-vol">📦 ' + escapeHtml(String(w.volume)) + '</div>' : '';
@@ -14182,306 +14182,12 @@ function faceImg(empId, name, photoUrl, cls, fbCls, extraStyle){
     +   'else{this.outerHTML=' + JSON.stringify(bubble).replace(/"/g,'&quot;') + ';}">';
 }
 
-/* ══════════════════════════════════════════════════════════════════════════════
-   ORA — Phase B: presence & chat  (Aura, Oct 1 2026)
-   ─────────────────────────────────────────────────────────────────────────────
-   Ora's body is the hero card's border (see the ORA CSS block). This is her mind's
-   front half: state, the chat panel, and the wire to the `ora_chat` endpoint.
-
-   Three rules this file keeps:
-     1. The GLOW is the truth. calm → thinking → alert is set in exactly one place
-        (Ora.state) so the border can never disagree with what she is doing.
-     2. She knows which screen you are on. switchTab() tells her, and every request
-        carries it, so "how do I do this?" answers THIS screen — the whole point
-        of her being in the card rather than in a help menu.
-     3. Nothing she says is trusted as an instruction. Replies are inserted as
-        textContent, never HTML — a model reply is data, not markup.
-
-   The API key lives in the backend's Script Properties. It is never in this file,
-   never in any fetch from this page, and Ora's system prompt refuses pay rates,
-   PINs, credentials and anyone else's data. (Guardrails are enforced server-side
-   in oraSystemPrompt_(), not here, because anything here is editable by anyone
-   with devtools.)
-   ══════════════════════════════════════════════════════════════════════════════ */
-var Ora = {
-  screen: 'overview',
-  history: [],          // [{role,content}] — last few turns, sent for continuity
-  busy: false,
-  opened: false,
-  MAXHIST: 8,
-
-  SCREENS: {
-    overview:  'your dashboard',
-    clockify:  'the time tracker',
-    attendance:'attendance & the time tracker',
-    scorecard: 'your scorecard',
-    payslips:  'your payslips',
-    leave:     'leave requests',
-    messages:  'messages',
-    profile:   'your profile',
-    activities:'activities',
-    live:      'who is live now',
-    myprod:    'your productivity',
-    feed:      'the feed — announcements, SOP changes, trainings and polls'
-  },
-  CHIPS: {
-    clockify:  ['Why did my timer stop?', 'How do I report a system error?', 'What counts as idle?'],
-    attendance:['Why did my timer stop?', 'How do I report a system error?', 'When is my lunch?'],
-    scorecard: ['Explain my score', 'How is attendance scored?', 'Why did I get a demerit?'],
-    payslips:  ['Explain this payslip', 'When is the next cutoff?'],
-    leave:     ['How do I file leave?', 'How much leave do I have?'],
-    myprod:    ['Explain my productivity', 'What is QPH?'],
-    _default:  ['What can you do?', 'Walk me through this screen', 'Translate this to client English']
-  },
-
-  screenLabel: function(){ return this.SCREENS[this.screen] || this.screen; },
-
-  /* ── The one place the glow is decided ──
-     'calm' | 'thinking' | 'alert'. Nothing else may touch the rim classes. */
-  setState: function(s){
-    var hero = document.getElementById('dashboard-hero');
-    var panel = document.getElementById('ora-panel');
-    if (hero) {
-      hero.classList.remove('ora-calm','ora-think','ora-alert');
-      hero.classList.add(s === 'thinking' ? 'ora-think' : s === 'alert' ? 'ora-alert' : 'ora-calm');
-    }
-    if (panel) panel.classList.toggle('thinking', s === 'thinking');
-    this.state = s;
-  },
-  /* Something the VA should see: the hero goes amber and the "Ask Ora" label
-     (injected by dock(), so it may not exist yet) carries a count. */
-  alert: function(n){
-    this.setState('alert');
-    try {
-      var ask = document.querySelector('.au-ora-ask'); if (!ask) return;
-      var b = ask.querySelector('.ora-badge');
-      if (!b) { b = document.createElement('span'); b.className = 'ora-badge'; ask.appendChild(b); }
-      b.textContent = String(n || 1);
-    } catch(e){}
-  },
-  clearAlert: function(){
-    try { var b = document.querySelector('.au-ora-ask .ora-badge'); if (b) b.remove(); } catch(e){}
-    if (this.state === 'alert') this.setState('calm');
-  },
-
-  boot: function(){
-    this.setState('calm');
-    this.build();
-    this.onScreen();
-  },
-
-  build: function(){
-    if (document.getElementById('ora-panel')) return;
-    var scrim = document.createElement('div');
-    scrim.id = 'ora-scrim';
-    scrim.onclick = function(){ Ora.close(); };
-    document.body.appendChild(scrim);
-
-    var p = document.createElement('div');
-    p.id = 'ora-panel';
-    p.setAttribute('role','dialog');
-    p.setAttribute('aria-label','Ora');
-    p.innerHTML =
-      '<div class="op-head">'
-    +   '<div class="op-orb"><i></i><i></i><i></i></div>'
-    +   '<div class="op-ttl"><b>Ora</b><span id="ora-ctx">here with you</span></div>'
-    +   '<button type="button" class="op-x" onclick="Ora.close()" aria-label="Close">'
-    +     '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>'
-    +   '</button>'
-    + '</div>'
-    + '<div id="ora-log"></div>'
-    + '<div id="ora-chips"></div>'
-    + '<div id="ora-foot">'
-    +   '<div id="ora-row">'
-    +     '<textarea id="ora-in" rows="1" placeholder="Ask Ora anything about the portal…" autocomplete="off"></textarea>'
-    +     '<button type="button" id="ora-send" onclick="Ora.send()" aria-label="Send">'
-    +       '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13"/><path d="M22 2l-7 20-4-9-9-4z"/></svg>'
-    +     '</button>'
-    +   '</div>'
-    +   '<div id="ora-note">Ora sees only your own data. She will not discuss pay rates, PINs or anyone else’s records.</div>'
-    + '</div>';
-    document.body.appendChild(p);
-
-    var ta = document.getElementById('ora-in');
-    ta.addEventListener('keydown', function(ev){
-      if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); Ora.send(); }
-    });
-    ta.addEventListener('input', function(){
-      this.style.height = 'auto';
-      this.style.height = Math.min(132, this.scrollHeight) + 'px';
-    });
-    document.addEventListener('keydown', function(ev){
-      if (ev.key === 'Escape' && Ora.opened) Ora.close();
-    });
-  },
-
-  onScreen: function(){
-    var c = document.getElementById('ora-ctx');
-    if (c) c.textContent = 'You are on ' + this.screenLabel();
-    this.paintChips();
-  },
-  paintChips: function(){
-    var box = document.getElementById('ora-chips'); if (!box) return;
-    var list = this.CHIPS[this.screen] || this.CHIPS._default;
-    box.innerHTML = '';
-    list.forEach(function(q){
-      var b = document.createElement('button');
-      b.type = 'button';
-      b.textContent = q;
-      b.onclick = function(){ Ora.send(q); };
-      box.appendChild(b);
-    });
-    /* The two things Ora cannot do by talking: file a tool-update request, and
-       show the ones already filed. Both hand off to the legacy panel, which still
-       owns toolreq_submit — so the admin build queue keeps working exactly as it
-       did before Ora got a live brain. */
-    [['🛠 Request a tool update', 'request'], ['📨 My requests', 'mine']].forEach(function(p){
-      var b = document.createElement('button');
-      b.type = 'button';
-      b.textContent = p[0];
-      b.style.borderColor = 'rgba(255,107,26,.32)';
-      b.onclick = function(){
-        try { Ora.close(); sproutLegacyOpen(p[1]); }
-        catch(e){ Ora.say('err', 'The request form did not open — refresh and try again.'); }
-      };
-      box.appendChild(b);
-    });
-  },
-
-  open: function(seed){
-    this.build();
-    this.opened = true;
-    this.clearAlert();
-    document.getElementById('ora-panel').classList.add('on');
-    document.getElementById('ora-scrim').classList.add('on');
-    this.onScreen();
-    if (!this.history.length) {
-      var name = '';
-      try { name = String((trkEmpData && trkEmpData.full_name) || '').split(' ')[0]; } catch(e){}
-      this.say('her', (name ? ('Hi ' + name + '. ') : 'Hi. ')
-        + 'I can explain anything in this portal, walk you through your own hours and scores, '
-        + 'or turn a Tagalog message into client-ready English.\n\nYou are on ' + this.screenLabel() + ' — ask away.');
-    }
-    this.warm();
-    var ta = document.getElementById('ora-in');
-    setTimeout(function(){ try { ta.focus(); } catch(e){} }, 380);
-    if (seed) this.send(seed);
-  },
-  /* SPEED: the moment the panel opens, wake the backend and let it pre-build her context
-     while the VA is still typing. At most once every 8 min; fire-and-forget. */
-  _warmAt: 0,
-  warm: function(){
-    try {
-      if (!attEmpId || Date.now() - this._warmAt < 8 * 60 * 1000) return;
-      this._warmAt = Date.now();
-      fetch(APPS_SCRIPT_URL + '?action=ora_warm&employee_id=' + encodeURIComponent(attEmpId)
-            + '&screen=' + encodeURIComponent(this.screen || '') + '&_=' + Date.now()).catch(function(){});
-    } catch(e){}
-  },
-  close: function(){
-    this.opened = false;
-    var p = document.getElementById('ora-panel'); if (p) p.classList.remove('on');
-    var s = document.getElementById('ora-scrim'); if (s) s.classList.remove('on');
-    if (this.state === 'thinking') return;   // let a live request finish its glow
-    this.setState('calm');
-  },
-
-  /* textContent, never innerHTML — a model reply is data, not markup. */
-  say: function(who, text){
-    var log = document.getElementById('ora-log'); if (!log) return null;
-    var d = document.createElement('div');
-    d.className = 'ora-msg ' + (who === 'me' ? 'me' : who === 'err' ? 'err' : 'her');
-    d.textContent = String(text == null ? '' : text);
-    log.appendChild(d);
-    log.scrollTop = log.scrollHeight;
-    return d;
-  },
-  /* While Ora works: a living "thinking" bubble — her orb spins, a shimmer runs over the
-     words, the words walk through what she is doing, and after a few seconds she says
-     she is still on it. (Oct 3 2026: "there should be some animations happening".) */
-  typing: function(on){
-    var log = document.getElementById('ora-log'); if (!log) return;
-    var t = document.getElementById('ora-typing');
-    if (this._thinkT) { clearInterval(this._thinkT); this._thinkT = null; }
-    if (on) {
-      if (t) t.remove();
-      t = document.createElement('div');
-      t.id = 'ora-typing'; t.className = 'ora-typing ora-think-bubble';
-      t.innerHTML = '<i class="otb-orb"><b></b></i>'
-        + '<span class="otb-txt">Reading your question</span>'
-        + '<span class="otb-dots"><i></i><i></i><i></i></span>';
-      log.appendChild(t); log.scrollTop = log.scrollHeight;
-      var steps = ['Reading your question', 'Checking your portal data', 'Thinking it through', 'Writing my answer'];
-      var k = 0, t0 = Date.now(), self = this;
-      this._thinkT = setInterval(function(){
-        var el = document.getElementById('ora-typing'); if (!el) { clearInterval(self._thinkT); self._thinkT = null; return; }
-        var tx = el.querySelector('.otb-txt'); if (!tx) return;
-        var secs = (Date.now() - t0) / 1000;
-        var next = secs > 14 ? 'Still on it — almost there' : steps[Math.min(++k, steps.length - 1)];
-        if (tx.textContent === next) return;
-        tx.classList.add('swap');
-        setTimeout(function(){ tx.textContent = next; tx.classList.remove('swap'); }, 220);
-      }, 1700);
-    } else if (t) t.remove();
-  },
-
-  send: function(preset){
-    var ta = document.getElementById('ora-in');
-    var msg = String(preset != null ? preset : (ta ? ta.value : '')).trim();
-    if (!msg || this.busy) return;
-    if (!attEmpId) { this.say('err', 'I lost track of who you are — please refresh the portal.'); return; }
-    if (preset == null && ta) { ta.value = ''; ta.style.height = 'auto'; }
-
-    this.say('me', msg);
-    this.history.push({ role:'user', content: msg });
-    if (this.history.length > this.MAXHIST) this.history = this.history.slice(-this.MAXHIST);
-
-    this.busy = true;
-    this.setState('thinking');
-    this.typing(true);
-    var btn = document.getElementById('ora-send'); if (btn) btn.disabled = true;
-
-    var self = this;
-    var _me = {}; try { _me = trkEmpData || window._currentEmpData || {}; } catch(e){ _me = window._currentEmpData || {}; }
-    var url = APPS_SCRIPT_URL + '?action=ora_chat'
-            + '&employee_id=' + encodeURIComponent(attEmpId)
-            + '&name=' + encodeURIComponent(String(_me.full_name || '').split(' ')[0])
-            + '&shift=' + encodeURIComponent(String(_me.shift || _me.work_schedule || ''))
-            + '&screen=' + encodeURIComponent(this.screen)
-            + '&msg=' + encodeURIComponent(msg.slice(0, 4000))
-            + '&history=' + encodeURIComponent(JSON.stringify(this.history.slice(0, -1)));
-
-    function done(){
-      self.busy = false;
-      self.typing(false);
-      if (btn) btn.disabled = false;
-      self.setState('calm');   // she has stopped working — the border stops saying she is
-    }
-    (function attempt(n){
-      fetch(url + '&_=' + Date.now())
-        .then(function(r){ return r.json(); })
-        .then(function(d){
-          if (d && d.ok && d.reply) {
-            done();
-            self.say('her', d.reply);
-            self.history.push({ role:'assistant', content: String(d.reply) });
-            if (self.history.length > self.MAXHIST) self.history = self.history.slice(-self.MAXHIST);
-            return;
-          }
-          /* Retry only what is worth retrying — the backend flags those with retry:true
-             (429s, 5xx, lock contention). A refusal or a bad key must not be hammered. */
-          if (d && d.retry && n < 3) { setTimeout(function(){ attempt(n+1); }, 900 * n); return; }
-          done();
-          self.say('err', (d && d.message) || 'I could not reach my brain just now. Try again in a moment — and if it keeps happening, tell Jeth.');
-        })
-        .catch(function(){
-          if (n < 3) { setTimeout(function(){ attempt(n+1); }, 1000 * n); return; }
-          done();
-          self.say('err', 'No connection to the portal right now. Your message was not sent.');
-        });
-    })(1);
-  }
-};
+/* ══ ORA — retired Dec 12 2026 (Jeth: "remove the aura chat, the aura AI") ══
+   The chat assistant, its panel and every call to ora_chat / ora_warm are gone. This stub only
+   keeps old call sites harmless; nothing here draws anything or touches the network. */
+var Ora = { screen:'overview', opened:false, retired:true,
+  boot:function(){}, onScreen:function(){}, open:function(){}, close:function(){}, send:function(){},
+  say:function(){ return null; }, setState:function(){}, alert:function(){}, clearAlert:function(){} };
 
 /* ══════════════════════════════════════════════════════════════════════════════
    AUTO-LUNCH  (Aura, Oct 1 2026 — Jeth's rule)
@@ -27262,7 +26968,7 @@ async function wfhSubmit(btn){
    hard-refresh — "I uploaded it twice and nothing changed." Now every open tab checks the
    server every 10 minutes; when a new build is detected it reloads itself — immediately if
    no task timer is running, or the moment the timer stops (never mid-task). */
-var PORTAL_BUILD='2026-12-12-C';
+var PORTAL_BUILD='2026-12-12-D';
 (function(){
   var pending=false;
   setInterval(function(){
@@ -28892,205 +28598,17 @@ body:not(.app-authed) #sprout-panel{ display:none !important; }
 .sp-st-new{ background:#4a3410; color:#ffd591; } .sp-st-planned{ background:#12315e; color:#9dc2ff; }
 .sp-st-done{ background:#123d1f; color:#8ce0a3; } .sp-st-declined{ background:#4a1414; color:#ffa3a3; }
 </style>
-<button id="sprout-fab" onclick="sproutToggle()" title="Ora — Portal Assistant" aria-label="Open Ora assistant"><span class="sp-ping"></span><span class="sp-dot"></span></button>
-<div id="sprout-panel">
-  <div class="sp-head"><span class="sp-headorb"></span>
-    <div><b>Ora</b><small>Portal Assistant · instant answers &amp; tool requests</small></div>
-    <button class="sp-x" onclick="sproutHome()" title="Back to the main menu" style="margin-left:auto;">⌂</button>
-    <!-- CLOSE, not toggle: sproutToggle now opens LIVE Ora, so using it here would
-         swap one panel for another instead of shutting this one. -->
-    <button class="sp-x" onclick="sproutLegacyClose()" style="margin-left:6px;">✕</button></div>
-  <div id="sp-msgs"></div>
-  <div class="sp-inrow"><input id="sp-in" placeholder="Ask me anything, or describe a request…"
-    onkeydown="if(event.key==='Enter')sproutSend()"><button class="sp-send" onclick="sproutSend()">➤</button></div>
-</div>
 <script>
-(function(){
-  /* ── the knowledge base: keyword sets → instant auto-responses ── */
-  var KB=[
-    { k:['time in','time out','timein','clock in','clock out','timer'], a:'⏰ Time In/Out lives on your Dashboard. Click TIME IN when you start, TIME OUT when you finish. If the button seems stuck, hard-refresh (Ctrl+Shift+R) — your running time is saved on the server, not in the page.' },
-    { k:['eod','end of day','report'], a:'📋 The EOD receipt sends automatically when you Time Out — it lists everything you tracked. If a task is missing or short, use the APPEAL button right on the EOD receipt.' },
-    { k:['appeal','missing hours','untracked','wrong task','retag'], a:'If the portal or timer failed to record your time, open Recent work → Report a system error, pick the day, then the gap (15 minutes or longer) or press Report this day instead, and describe what happened. You cannot choose the hours: your admin checks the tool records, decides, and tells you exactly why. You can reply from My reports if you disagree; a second reply goes to Jeth. Tagged to the wrong task? Use Wrong task? on the EOD receipt.' },
-    { k:['screenshot','proof','upload','not uploading'], a:'📸 Screenshots upload in the background from the moment you attach them. If one looks stuck: check your internet, keep the tool tab open a minute, then re-attach. Still failing? Send me a bug report (type: report a bug).' },
-    { k:['payslip','salary','pay','cutoff'], a:'💰 Payslips: portal → Payslips tab. Cutoffs are 1–15 and 16–31. If a payslip looks wrong, message the admin directly — do not file a tool request for pay issues.' },
-    { k:['leave','vacation','absent','sick'], a:'🌴 Leave requests: portal → Leave tab → pick dates + reason → submit. The admin approves from the console and you get a bell notification either way.' },
-    { k:['pin','password','forgot','login','sign in','cant log'], a:'🔑 Forgot your PIN? Use “Forgot PIN?” on the sign-in screen — the admin gets your reset request. If the captcha loops, refresh once; if login fails repeatedly, tell me and I will file it as a bug.' },
-    { k:['tetris','tournament','duel','beast','dragon','snake hunt','wolf','bear','wizard'], a:'🎮 Tetris: solo modes + beast hunts are open 24/7. There is ONE scheduled tournament — the GRAND FINAL, every Sunday at 10 PM PHT (1,200 / 600 / 300 points + the crown). The old nightly tournaments were retired. Beast ladder: slay each beast to unlock the next — 🐍→🐺→🐻→🧙→🐉.' },
-    { k:['treasury','chest','spin','wheel','coins'], a:'🎁 The Daily Treasury (Tetris dashboard, top-left) gives ONE free spin per day, resetting at midnight PHT. Prizes: coins up to 1,000 — or the 🐍 Anaconda skin jackpot.' },
-    { k:['message','chat','invite','call','offline','online'], a:'💬 If Messages/chat/invites look empty right now, the realtime service is under maintenance — the admin is on it. Your message history is safe and returns when service is restored.' },
-    { k:['john','flist','session'], a:'🧰 John X sessions auto-reset at your shift reset time (8 AM day shift / 8 PM night shift), even if unfinished. Just pull a fresh list after reset.' },
-    { k:['scorecard','results','grade','assessment'], a:'📊 Your Scorecard updates monthly: Productivity 20 · QA 20 · Attendance 20 · Assessment 10 · Individual Sales 5 · Conduct 10 · Innovation 5 · Results 10. “Results” is graded from your Account Center outcomes per your SOP.' },
-    { k:['coe','certificate'], a:'📄 Certificate of Employment: portal → Profile → Request COE. The admin signs and sends it back through the portal.' },
-    { k:['dark','night','brightness'], a:'🌙 The Tetris forest dims from 6 PM to 6 AM PHT on purpose — night mode. Daylight returns at 6 AM. The rest of the portal is unaffected.' }
-  ];
-  var ST={ mode:'idle', kind:'', tool:'' };
-  var TOOLS=['Portal','Reddit Tool','ALTR Tool','Ember Tool','IG Reels Tool','Design/Shopify','John X','QA Reviewer','Tetris','Messages/Chat','Wallboard','Other'];
-  /* Identity comes from the logged-in session — the chat module's eid()/ename() are NOT in
-     this scope, which is why requests were failing with NO_EMP. */
-  function _emp(){ try{ return JSON.parse(sessionStorage.getItem('emp_data')||'{}'); }catch(e){ return {}; } }
-  function spEid(){ var e=_emp(); return String(e.employee_id||e.id||''); }
-  function spName(){ var e=_emp(); return String(e.full_name||e.employee_id||e.id||''); }
-  function box(){ return document.getElementById('sp-msgs'); }
-  function scrollDn(){ var b=box(); if(b) b.scrollTop=b.scrollHeight; }
-  function spAlert(on){ var f=document.getElementById('sprout-fab'); if(f) f.classList.toggle('sp-alert', !!on); }
-  function bot(t,delay){ setTimeout(function(){ var d=document.createElement('div'); d.className='sp-m sp-bot'; d.innerHTML=t; box().appendChild(d); scrollDn();
-    var pn=document.getElementById('sprout-panel'); if(pn && !pn.classList.contains('open')) spAlert(true); }, delay||220); }
-  function user(t){ var d=document.createElement('div'); d.className='sp-m sp-user'; d.textContent=t; box().appendChild(d); scrollDn(); }
-  function chips(list,delay){ setTimeout(function(){
-    /* only ONE active chip group at a time — stale groups from earlier turns confused the flow */
-    box().querySelectorAll('.sp-chips').forEach(function(o){ o.remove(); });
-    var w=document.createElement('div'); w.className='sp-chips';
-    list.forEach(function(c){ var b=document.createElement('button'); b.className='sp-chip'; b.textContent=c[0];
-      b.onclick=function(){ w.remove(); user(c[0]); c[1](); }; w.appendChild(b); });
-    box().appendChild(w); scrollDn(); }, delay||350); }
-  function resetST(){ ST.mode='idle'; ST.kind=''; ST.tool=''; idleClear(); }
-  function menu(delay){ resetST(); chips([
-      ['🛠 Request a tool update', function(){ ST.mode='pick-tool'; ST.kind='request'; bot('Great — which tool is this about?'); toolChips(); idleArm(); }],
-      ['🐞 Something’s not working', function(){ ST.mode='help'; bot('Oh no — tell me what’s not working (which tool, and what happens) and I’ll help you fix it right now. ✨'); }],
-      ['❓ Help / troubleshoot', function(){ ST.mode='help'; bot('Ask away — logins, hours, appeals, payslips, Tetris, anything portal. I answer instantly. ✨'); }],
-      ['📨 My requests', function(){ myRequests(); }]
-    ], delay);
-  }
-  function toolChips(){ chips(TOOLS.map(function(t){ return [t, function(){ ST.tool=t; ST.mode='describe'; idleArm();
-    bot(ST.kind==='bug' ? 'Describe the bug — what did you do, what happened, what did you expect? The more detail, the faster the fix.'
-                        : 'Describe the update you want — what should the tool do differently? I will send it straight to the admin\'s build queue.');
-    chips([['↩️ Never mind — back to the menu', function(){ bot('No problem! What else can I do? ✨'); menu(400); }]],900); }]; })
-    .concat([['↩️ Back to the menu', function(){ bot('Sure! What do you need? ✨'); menu(400); }]])); }
-  /* ── idle watchdog: an unfinished request quietly returns to the main menu ──
-     If the VA starts a request/bug flow and stops replying, Sprout checks in once after
-     60s; with no answer 45s later it cancels the draft and restores the initial menu, so
-     the panel is never stranded mid-flow with no way forward. */
-  var _idle=null,_idle2=null;
-  function idleClear(){ if(_idle){clearTimeout(_idle);_idle=null;} if(_idle2){clearTimeout(_idle2);_idle2=null;} }
-  function idleArm(){ idleClear();
-    _idle=setTimeout(function(){
-      if(ST.mode!=='pick-tool'&&ST.mode!=='describe') return;
-      bot('Still there? Your '+(ST.kind==='bug'?'bug report':'request')+' isn\'t sent yet — you can keep going or I\'ll take us back to the start.');
-      chips([['✍️ Continue', function(){ idleArm(); bot(ST.mode==='pick-tool'?'Which tool is it?':'Go ahead — type the details below. ✨'); if(ST.mode==='pick-tool') toolChips(); }],
-             ['↩️ Back to the menu', function(){ bot('No worries — nothing was sent. What do you need? ✨'); menu(400); }]],400);
-      _idle2=setTimeout(function(){
-        if(ST.mode!=='pick-tool'&&ST.mode!=='describe') return;
-        bot('I\'ll park that for now — nothing was sent. Here\'s the menu whenever you\'re ready. ✨');
-        menu(500);
-      },45000);
-    },60000);
-  }
-  window.sproutHome=function(){ bot('Back to the start — what do you need? ✨'); menu(400); };
-  async function myRequests(){
-    bot('Fetching your requests…');
-    try{
-      var r=await fetch(APPS_SCRIPT_URL+'?action=toolreq_mine&employee_id='+encodeURIComponent(spEid())+'&_='+Date.now());
-      var d=await r.json();
-      var list=(d&&d.requests)||[];
-      if(!list.length){ bot('No requests yet. File one any time — the admin builds from this queue. ✨'); }
-      else bot(list.map(function(x){ return '<b>'+x.tool+'</b> · '+String(x.text).slice(0,80)+
-        '<span class="sp-status sp-st-'+x.status+'">'+x.status.toUpperCase()+'</span>'+(x.admin_note?('<br><i>admin: '+x.admin_note+'</i>'):''); }).join('<br><br>'));
-    }catch(e){ bot('Could not reach the server just now — try again in a moment.'); }
-    menu(900);
-  }
-  function kbAnswer(q){
-    q=q.toLowerCase(); var best=null, bestN=0;
-    KB.forEach(function(k){ var n=0; k.k.forEach(function(w){ if(q.indexOf(w)>=0) n+=w.length; }); if(n>bestN){ bestN=n; best=k; } });
-    return bestN>=3 ? best.a : null;
-  }
-  async function submitReq(text){
-    bot('Sending to the admin…');
-    try{
-      var r=await fetch(APPS_SCRIPT_URL+'?action=toolreq_submit&employee_id='+encodeURIComponent(spEid())+
-        '&full_name='+encodeURIComponent(spName())+
-        '&kind='+encodeURIComponent(ST.kind)+'&tool='+encodeURIComponent(ST.tool)+'&text='+encodeURIComponent(text)+'&_='+Date.now());
-      var d=await r.json();
-      if(d&&d.ok) bot('✅ Filed! The admin reviews the queue and you\'ll get a 🔔 notification when it\'s <b>Planned</b>, <b>Done</b> or needs more info. Salamat! ✨');
-      else bot('Hmm, that didn\'t go through ('+((d&&d.error)||'error')+'). Try once more?');
-    }catch(e){ bot('No connection — your request was NOT sent. Try again in a moment.'); }
-    resetST();
-    menu(1200);
-  }
-  window.sproutSend=function(){
-    var inp=document.getElementById('sp-in'); var t=(inp.value||'').trim(); if(!t) return;
-    inp.value=''; user(t);
-    if(ST.mode==='describe'){ idleClear(); submitReq(t); return; }
-    if(ST.mode==='pick-tool'){
-      /* typed instead of tapping a chip — accept a typed tool name too */
-      var q=t.toLowerCase(), hit=null;
-      TOOLS.forEach(function(x){ if(!hit && (q.indexOf(x.toLowerCase())>=0 || x.toLowerCase().indexOf(q)>=0)) hit=x; });
-      if(hit){ ST.tool=hit; ST.mode='describe'; idleArm();
-        bot('Got it — <b>'+hit+'</b>. Now describe the '+(ST.kind==='bug'?'bug':'update you want')+' below.'); }
-      else { idleArm(); bot('I didn\'t catch which tool that is — tap one of the chips, or tap ↩️ to go back.'); toolChips(); }
-      return;
-    }
-    var a=kbAnswer(t);
-    if(a){ bot(a); chips([['👍 That helped',function(){ bot('Anything else? ✨'); menu(400); }],
-                          ['🙁 Still not fixed',function(){ oraFixTips(); }]],700); return; }
-    var low=t.toLowerCase().trim();
-    // greetings / small talk → be friendly, show the menu (don't dump troubleshooting)
-    if(/^(hi+|hello+|hey+|yo|hiya|sup|good\s?(morning|afternoon|evening|day)|kumusta|kamusta|musta|hi ora|hello ora)\b/.test(low) || low.length<3){
-      var nm=spName()?String(spName()).split(',').pop().trim().split(' ')[0]:'';
-      bot('Hi'+(nm?(' '+nm):'')+'! 👋 What can I help you with?'); menu(500); return;
-    }
-    if(/(thank|salamat|thanks|ty|maraming)\b/.test(low)){ bot('You’re welcome! 😊 Anything else?'); menu(500); return; }
-    // an actual problem → offer the quick fixes
-    var isProblem=(ST.mode==='help') || /(not\s?work|isn.?t\s?work|doesn.?t\s?work|won.?t|can.?t|cannot|error|broke|bug|stuck|issue|fail|slow|stopped|not loading|blank|frozen|freeze|lag|crash|glitch|problem|help)/.test(low);
-    if(isProblem){ bot('Let me help you sort it out — here are the quick fixes that solve most issues:'); oraFixTips(); return; }
-    // anything else → don't guess, show what Ora can do
-    bot('I’m not totally sure I caught that. Here’s what I can help with — or tell me what’s not working. ✨'); menu(600);
-  };
-  /* Ora resolves bugs & help in real-time — nothing here goes to the admin queue.
-     Only "Request a tool update" (a feature change) is filed for the admin to build. */
-  function oraFixTips(){
-    bot('🔧 <b>Quick fixes</b> (these clear ~90% of issues):<br>'+
-        '1) <b>Hard-refresh</b> — press <b>Ctrl+Shift+R</b> (⌘+Shift+R on Mac).<br>'+
-        '2) Check your <b>internet</b>, then reopen the portal.<br>'+
-        '3) <b>Log out and back in.</b><br>'+
-        '4) <b>Time tracker / hours look off?</b> Don’t worry — your time is saved on the <b>server</b>, not the page. It reappears after a refresh; nothing is lost.<br><br>'+
-        'If it <i>still</i> won’t work after all that, message your <b>team lead</b> directly so they can check your account.', 200);
-    chips([['✅ Fixed it — thanks',function(){ bot('Nice! Anything else? ✨'); menu(400); }],
-           ['🛠 It needs a tool change',function(){ ST.mode='pick-tool'; ST.kind='request'; bot('Got it — if the tool itself needs updating, I’ll file that for the build queue. Which tool?'); toolChips(); idleArm(); }],
-           ['↩️ Back to menu',function(){ menu(200); }]],900);
-  }
-  /* ── OCT 1 2026: this panel is no longer Ora's mouth ─────────────────────────
-     Ora now thinks with the live Anthropic model (the `Ora` object + ora_chat).
-     What lives here is the part that model cannot do: the TOOL-REQUEST PIPELINE,
-     which writes a real row to the admin's build queue via toolreq_submit.
-
-     So the keyword bot is retired as the front door, and this panel survives as
-     the request form behind it. `sproutToggle` — which the hero click, the FAB
-     and the "Ask Ora" label all call — now opens LIVE Ora. Anything that
-     genuinely wants this panel calls sproutLegacyOpen() instead.
-
-     Nothing your VAs use today is lost: "Request a tool update" is a chip inside
-     live Ora, and it lands in exactly the same queue it always did. */
-  function _spPanelOpen(mode){
-    var pn=document.getElementById('sprout-panel');
-    if(!pn.classList.contains('open')) pn.classList.add('open');
-    spAlert(false);
-    if(!box().children.length){
-      var nm=spName()?String(spName()).split(',').pop().trim().split(' ')[0]:'';
-      bot('Hi'+(nm?(' '+nm):'')+'! Tell me which tool needs a change and what it should do differently — I file it straight to the build queue. ✨',100);
-    }
-    if(mode==='request'){ ST.mode='pick-tool'; ST.kind='request'; bot('Which tool is this about?',260); toolChips(); idleArm(); }
-    else if(mode==='mine'){ myRequests(); }
-    else menu(600);
-  }
-  /* Open the tool-request form. Called from live Ora's chips. */
-  window.sproutLegacyOpen=function(mode){ _spPanelOpen(mode||'request'); };
-  window.sproutLegacyClose=function(){ var pn=document.getElementById('sprout-panel'); if(pn) pn.classList.remove('open'); };
-
-  /* Every legacy entry point (hero click, FAB, "Ask Ora" label) now reaches the
-     LIVE Ora. Falls back to this panel only if the live object failed to load —
-     better a keyword bot than a dead button. */
-  window.sproutToggle=function(){
-    try{
-      if (window.Ora && typeof Ora.open === 'function'){
-        window.sproutLegacyClose();
-        if (Ora.opened) Ora.close(); else Ora.open();
-        return;
-      }
-    }catch(e){}
-    _spPanelOpen('menu');
-  };
-})();
+/* Dec 12 2026 (Jeth): Ora, and the older Portal Assistant panel behind her, are retired.
+   No-ops so any old onclick is harmless. */
+window.sproutToggle=function(){}; window.sproutLegacyOpen=function(){}; window.sproutLegacyClose=function(){};
+window.sproutHome=function(){}; window.sproutSend=function(){};
 </script>
+<style id="ora-retired">
+/* Dec 12 2026: Ora retired — nothing of her may show, whatever older rules say */
+html body #sprout-fab, html body #sprout-panel, html body #ora-panel, html body #ora-scrim, html body #jp-ora, html body #au-wn,
+html body #dashboard-hero .au-ora, html body #dashboard-hero .au-ora-ask, html body #dashboard-hero .au-ora-fx{ display:none !important; }
+</style>
 
 <!-- ══════════ WHAT'S NEW — WELCOME TO AURA (one-time animated introduction) ══════════
      Replaces the old "Meet Sprout" intro: Sprout was folded into Ora, so that screen pointed
@@ -29229,7 +28747,7 @@ body:not(.app-authed) #sprout-panel{ display:none !important; }
   window.spWnReplay=function(){ try{ localStorage.removeItem(KEY); }catch(e){} show(); };
   window.auraWnReplay=window.spWnReplay;
   /* wait for sign-in: the dashboard becoming visible, then let the welcome reveal finish */
-  if(seen()) return;
+  return;   // Dec 12 2026: retired with Ora — this screen introduced her
   var t=setInterval(function(){
     var d=document.getElementById('dashboard-screen');
     if(d && d.style.display==='flex'){
@@ -30423,11 +29941,6 @@ html body.app-authed ::-webkit-scrollbar-track{ background:transparent; }
       if (!dockOpened){ try{ _cm(); }catch(e){} try{ window.openMessages && (function(){ var p=document.getElementById('tab-messages'); if(p&&!p.classList.contains('msg-open')) openMessages(); })(); }catch(e){} dockOpened=true; }
       document.body.style.overflow='';
       var f=document.getElementById('msg-fab'); if(f) f.classList.toggle('active', !document.body.classList.contains('au-dock-hidden'));
-      if (hero && !hero.__auClick){ hero.__auClick=true; hero.addEventListener('click', function(e){ if (e.target.closest('button,a,input,select,textarea,.hero-aside,#jmb-share,.au-ora')) return; try{ sproutToggle(); }catch(x){} }); }
-      if (fab && !fab.querySelector('.au-blob')){ ['b1','b2','b3','b4'].forEach(function(k){ var i=document.createElement('i'); i.className='au-blob '+k; fab.appendChild(i); }); var sp=document.createElement('i'); sp.className='au-spec'; fab.appendChild(sp); }
-      if (hero && fab && !hero.querySelector('.au-ora')){ var wrap=document.createElement('div'); wrap.className='au-ora'; wrap.appendChild(fab);
-        var ask=document.createElement('div'); ask.className='au-ora-ask'; ask.textContent='Ask Ora'; ask.onclick=function(){ try{ sproutToggle(); }catch(e){} }; wrap.appendChild(ask);
-        fab.title='Ask Ora'; fab.classList.add('au-back'); hero.appendChild(wrap); hero.classList.add('au-has-ora'); auOraFx(hero, wrap, fab); }
     } else {
       if (document.body.classList.contains('au-dock')){ document.body.classList.remove('au-dock','au-dock-hidden'); try{ _cm(); }catch(e){} dockOpened=false; }
       if (fab && hero && hero.querySelector('.au-ora')){ document.body.appendChild(fab); hero.querySelector('.au-ora').remove(); hero.classList.remove('au-has-ora'); }
@@ -34035,10 +33548,6 @@ var TOOLS = (function(){
   /* reddit-casey / reddit-meg moved into Reddit Central */
   var ALIAS={ 'reddit-casey':'reddit', 'reddit-meg':'reddit', 'design-shopify':'clients', 'ember':'clients' };   // Ember lives in the Client Hub (Oct 9)
   var AUTO=[
-    { k:'ora', n:'Ora AI', d:'Ask anything about the portal — answers in seconds.', i:'ora', g:'orb', run:function(){ try{ Ora.open(); }catch(e){} } },
-    { k:'translate', n:'Client English', d:'Turn Tagalog into polished, client-ready English.', i:'tr', g:'aura', run:function(){
-        try{ Ora.open(); }catch(e){}
-        setTimeout(function(){ try{ var t=document.querySelector('#ora-panel textarea, #ora-panel input[type=text]'); if(t){ t.value='Translate for my client: '; t.focus(); } }catch(e){} }, 350); } },
     { k:'popout', n:'Pop-out timer', d:'Your timer, floating on top of every app.', i:'pop', g:'violet', run:function(){
         try{ if(window.MINI && MINI.popout) MINI.popout(); else showToast('Pop-out needs Chrome or Edge on a computer.'); }catch(e){} } },
     { k:'lunch', n:'Auto-lunch', d:'At 12:00 (00:00 on nights) your timer stops by itself.', i:'lunch', g:'teal', run:function(){
@@ -34087,7 +33596,7 @@ var TOOLS = (function(){
         autos.map(function(a){ return tile(a, i++); }).join('')+'</div>';
     }
     if(!apps.length && !autos.length) html='<div class="tl-empty">'+(f==='yours' ? 'Tools you sign into will show up here as “Yours”.' : 'No app matches “'+esc(st.q)+'”.')+'</div>';
-    html+='<div class="tl-note">Each tool opens in a new tab and keeps its own sign-in. Need a tool that isn’t here? Ask Ora.</div>';
+    html+='<div class="tl-note">Each tool opens in a new tab and keeps its own sign-in. Need a tool that isn’t here? Message Jeth.</div>';
     root.innerHTML=html;
     var ch=document.getElementById('tl-chips');
     if(ch) ch.innerHTML=CH.filter(function(c){ return c[0]!=='yours' || Object.keys(st.mine).length; }).map(function(c){
@@ -34972,6 +34481,9 @@ var TA=(function(){
    this browser; a VA who was offline during the update sees it on their next sign-in. Add an entry here (newest
    first) with every build that changes something a VA will notice. */
 var PORTAL_NOTES=[
+  { build:'2026-12-12-D', version:'2026.12.12d', date:'December 12, 2026',
+    summary:'Ora, the chat assistant, is gone.',
+    items:[ 'The Ora button and the Ora chat are removed from the portal.', 'Nothing else changes. For help with the portal or a tool, message Jeth.', 'Hours your admin adds for you now show in your work log as "Hours adjustment by admin". They are paid like your other hours.' ] },
   { build:'2026-12-12-C', version:'2026.12.12c', date:'December 12, 2026',
     summary:'Your tier, and where to push.',
     items:[ 'The greeting card shows your tier only (Gold, Silver, Bronze or Iron). Where you sit inside your tier stays hidden.', 'It also shows your strongest category this month (keep it) and your lowest (push there).' ] },
@@ -40077,30 +39589,9 @@ html body.jp.jp-night.jp-shim #jp-news-l > .jp-empty:only-child::after{ backgrou
     }
     ovFeed(); ovGoal();
   }
-  /* ── ROUND 7 · Ora as a four-point sparkle beside Messages (Jeth: "instead of it live on the hero card … an aura icon
-     beside the message icon … like a star with four sides"). Opens the same Ora; mirrors her mood (thinking / alert). ── */
-  var ORA_SVG='<svg viewBox="0 0 24 24" aria-hidden="true"><defs><linearGradient id="jpOraG" x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse">'+
-    '<stop offset="0" stop-color="#F2A285"/><stop offset=".5" stop-color="#E99AAE"/><stop offset="1" stop-color="#A99BDB"/></linearGradient></defs>'+
-    '<path class="jo-big" fill="url(#jpOraG)" d="M11 2.5C11.6 7.6 14.4 10.4 19.5 11 14.4 11.6 11.6 14.4 11 19.5 10.4 14.4 7.6 11.6 2.5 11 7.6 10.4 10.4 7.6 11 2.5Z"/>'+
-    '<path class="jo-sm" fill="#A99BDB" d="M19 14.5C19.2 16.3 19.9 17 21.5 17.2 19.9 17.4 19.2 18.1 19 19.9 18.8 18.1 18.1 17.4 16.5 17.2 18.1 17 18.8 16.3 19 14.5Z"/></svg>';
-  function oraBtn(){
-    var b=document.getElementById('jp-ora');
-    if(!on){ if(b) b.remove(); if(B.classList.contains('jp-orahdr')) B.classList.remove('jp-orahdr'); return; }
-    var hr=document.querySelector('#dashboard-screen > header .header-right'); if(!hr) return;
-    if(!b){ b=document.createElement('button'); b.type='button'; b.id='jp-ora'; b.title='Ask Ora'; b.setAttribute('aria-label','Ask Ora, the portal assistant');
-      b.innerHTML=ORA_SVG+'<span class="jo-b"></span>';
-      b.addEventListener('click', function(){ try{ sproutToggle(); }catch(e){} setTimeout(oraBtn, 60); }); }
-    var ref=document.getElementById('msg-fab');
-    if(b.parentNode!==hr || (ref && ref.parentNode===hr && b.nextSibling!==ref)) hr.insertBefore(b, ref && ref.parentNode===hr ? ref : hr.firstChild);
-    var h=document.getElementById('dashboard-hero'), think=!!(h && h.classList.contains('ora-think')), alert=!!(h && h.classList.contains('ora-alert')), open=false;
-    try{ open=!!(window.Ora && Ora.opened); }catch(e){}
-    if(b.classList.contains('think')!==think) b.classList.toggle('think', think);
-    if(b.classList.contains('alert')!==alert) b.classList.toggle('alert', alert);
-    if(b.classList.contains('open')!==open) b.classList.toggle('open', open);
-    var bd=document.querySelector('.au-ora-ask .ora-badge'), n=bd ? String(bd.textContent||'').trim() : '', jb=b.querySelector('.jo-b');
-    if(jb && jb.textContent!==n) jb.textContent=n;
-    var vis=!!b.offsetParent; if(vis!==B.classList.contains('jp-orahdr')) B.classList.toggle('jp-orahdr', vis);   /* the floating Ora bubble hides only while this one shows */
-  }
+  /* Dec 12 2026 (Jeth): Ora retired — the four-point sparkle beside Messages is gone. oraBtn() only
+     cleans up a button an older build may have left on the page. */
+  function oraBtn(){ var b=document.getElementById('jp-ora'); if(b) b.remove(); if(B.classList.contains('jp-orahdr')) B.classList.remove('jp-orahdr'); }
 
   /* ── ROUND 7 · fuller pages: the greeting card belongs to Overview; Productivity is gone (the tools compute it) ── */
   function heroTab(){
