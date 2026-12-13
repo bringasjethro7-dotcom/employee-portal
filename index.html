@@ -9799,6 +9799,20 @@ function scNextMonth() {
 }
 
 
+/* Dec 13 (Jeth: "the maximum they can get is 5 per day"): the month's points the way the scorecard counts them. Only active rows;
+   late / absent stay out of Conduct (attendance covers them; no-call counts); from Dec 1 2026 each day counts at most 0.5. */
+function _demCapCalc(rows){
+  var att=0, con=0, day={};
+  (rows||[]).forEach(function(x){
+    var st=String(x.status||'active').toLowerCase(); if(st!=='active') return;
+    var p=parseFloat(x.points)||0, inf=String(x.infraction||'');
+    if(/late|absent/i.test(inf) && !/no-?call/i.test(inf)) att+=p;
+    else { con+=p; var dk=String(x.date||'').slice(0,10); day[dk]=(day[dk]||0)+p; }
+  });
+  var conC=0; Object.keys(day).forEach(function(dk){ var v=day[dk]; conC+=(dk>='2026-12-01') ? Math.min(0.5, v) : v; });
+  att=Math.round(att*100)/100; con=Math.round(con*100)/100; conC=Math.round(conC*100)/100;
+  return { att:att, con:con, conC:conC, over:Math.max(0, Math.round((con-conC)*100)/100) };
+}
 function loadMyDemerits() {
   var id = scEmpId || attEmpId || (window._currentEmpData && window._currentEmpData.employee_id) || '';
   if (!id) return;
@@ -9821,8 +9835,9 @@ function loadMyDemerits() {
       var _vmk=(typeof scMonthKey==='function'&&typeof scYear!=='undefined')?scMonthKey(scYear,scMonth):monthKeyPHT();
       var rows=(d.rows||[]).filter(function(x){ return x.status!=='void' && String(x.date||'').slice(0,7)===_vmk; });
       var mEl=document.getElementById('mydem-month'), mcEl=document.getElementById('mydem-monthcap');
+      var CC=_demCapCalc(rows);   // Dec 13: no day costs more than 0.5 (5 Conduct points) — the same numbers the scorecard uses
       if(mEl){
-        var mp=0; rows.forEach(function(x){ mp+=parseFloat(x.points)||0; }); mp=Math.round(mp*100)/100;
+        var mp=Math.round((CC.conC+CC.att)*100)/100;
         var cap=d.month_cap||10;
         mEl.textContent=mp; mEl.style.color=mp>=cap?'#f87171':'var(--text-1)';
         if(mcEl) mcEl.textContent=' / '+cap+' this month · resets monthly';
@@ -9834,18 +9849,14 @@ function loadMyDemerits() {
       //    saying so, "2.5 this month" next to "Demerit 100/100" just looks broken.
       (function(){
         var note=document.getElementById('mydem-split'); if(!note) return;
-        var att=0, con=0;
-        rows.forEach(function(x){
-          var p=parseFloat(x.points)||0;
-          if(/late|absent|no-?call/i.test(String(x.infraction||''))) att+=p; else con+=p;
-        });
-        att=Math.round(att*100)/100; con=Math.round(con*100)/100;
-        if(!att && !con){ note.style.display='none'; return; }
+        var att=CC.att, con=CC.conC, over=CC.over;
+        if(!att && !CC.con){ note.style.display='none'; return; }
         note.style.display='block';
         var demScore=Math.max(0, Math.round((100-Math.min(con,10)*10)*100)/100);
         note.innerHTML =
           '<b style="color:var(--text-2);">'+con+'</b> conduct '+(con===1?'point':'points')+
           ' → your <b>Demerit score is '+demScore+'/100</b>.'+
+          (over>0 ? ' A day never costs more than 0.5 (5 Conduct points), so '+over+' '+(over===1?'point does':'points do')+' not count.' : '')+
           (att ? ' The other <b>'+att+'</b> '+(att===1?'point is':'points are')+
                  ' from lateness/absence, which already hit your <b>Attendance</b> score — they are not counted twice here.'
                : '');
@@ -14939,8 +14950,33 @@ function renderPausedList() {
       in front (the right-click menu swallows the keys — the page sees nothing — which is
       exactly the trick) and while a key is being held.
    3. A key that auto-repeats for 30 s+ during a running timer is logged for admin as
-      a "held_key" flag (Presence flags), once per run. Nothing is deducted automatically. */
-var HKG = { repeatStart: 0, lastRepeat: 0, flagged: false };
+      a "held_key" flag (Presence flags), once per run.
+   4. Dec 13 (Jeth: "mouse mover or held key to fake activity … two"): a key that auto-repeats for 2 minutes during a
+      running timer is a Conduct incident (−2), once per run (conductReport 'fake'). */
+var HKG = { repeatStart: 0, lastRepeat: 0, flagged: false, filed: false };
+/* ══ CONDUCT REPORTS (Dec 13, Jeth: "the maximum they can get is 5 per day") ══════════════════════════════════════
+   One call per incident to the main backend (cam_viol, signed-in VA). The backend files the Conduct demerit:
+   someone else at the laptop −3 · away 10+ min −3 · asleep −2 · face check failed 3 times −2 · held key / mouse mover −2 ·
+   camera off −1 (back late from a bio break −1 goes through log_demerit). The same kind within 10 minutes of its last report
+   is one incident, and no day costs more than 5. Here: at most one report a minute per kind. */
+var CONDUCT_KINDS = { sleep:1, away:1, camoff:1, other:1, spoof:1, fake:1 };
+function conductReport(kind, secs, note, cx, day){
+  try {
+    if (!CONDUCT_KINDS[kind]) return false;
+    var id = String((window._currentEmpData || {}).employee_id || '').toUpperCase(); if (!/^JMB\d{3}$/.test(id)) return false;
+    var d = String(day || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) { d = ''; try { if (typeof shiftDate === 'function') d = String(shiftDate() || '').slice(0, 10); } catch(e){} }
+    if (!d) { try { d = _phtNow().dateKey; } catch(e){ d = new Date().toISOString().slice(0, 10); } }
+    var k = 'cond_last_' + id + '_' + kind, now = Date.now(), last = 0;
+    try { last = parseInt(localStorage.getItem(k) || '0', 10) || 0; } catch(e){}
+    if (now >= last && now - last < 60000) return false;
+    try { localStorage.setItem(k, String(now)); } catch(e){}
+    fetch(APPS_SCRIPT_URL + '?action=cam_viol&employee_id=' + encodeURIComponent(id) + '&kind=' + encodeURIComponent(kind) +
+      '&secs=' + Math.max(0, Math.round(secs || 0)) + '&day=' + encodeURIComponent(d) + '&ctx=' + encodeURIComponent(cx || '') +
+      '&note=' + encodeURIComponent(String(note || '').slice(0, 140)) + '&_=' + now).catch(function(){});
+    return true;
+  } catch(e){ return false; }
+}
 function hkgKeyHeld(){ return !!HKG.lastRepeat && (Date.now() - HKG.lastRepeat) < 1500; }
 function hkgPortalInFront(){
   try { return document.visibilityState === 'visible' && document.hasFocus(); } catch(e){ return false; }
@@ -14954,11 +14990,66 @@ function trkKeyActivity(e){
       HKG.flagged = true;
       try { if (typeof pcLog === 'function') pcLog('held_key', 0); } catch(_e){}
     }
+    if (!HKG.filed && now - HKG.repeatStart > 120000 && typeof trkRunning !== 'undefined' && trkRunning && trkOwns){   // Dec 13: 2 min → Conduct −2
+      HKG.filed = true;
+      var hs = Math.round((now - HKG.repeatStart) / 1000);
+      try { conductReport('fake', hs, 'a key auto-repeated for ' + hs + ' s while the timer ran', 'key'); } catch(_c){}
+      try { showToast('A key has been held down for 2 minutes. A held key is not work. This is recorded under Conduct.'); } catch(_t){}
+    }
     return;                                   // a held key is NOT activity
   }
   HKG.repeatStart = 0;
   trkMarkActivity();
 }
+/* ══ MOUSE-MOVER GUARD (Dec 13, Jeth: "mouse mover … to fake activity … two") ══════════════════════════════════════
+   A jiggler moves the pointer a few pixels on a fixed beat and nothing else happens. It is a Conduct incident (−2) only when
+   ALL of this holds for 10 minutes: a work timer runs (not a break), the portal is the focused, visible window, the pointer stays
+   inside a 16-pixel box, it moves in short bursts on a steady beat (2 s to 3 min apart, timing spread under 8%), and there is no
+   key, click, scroll or touch at all. Anything else resets it. A hand on a mouse is never that regular; a jiggler that wanders,
+   moves all the time or uses a random beat is simply not caught (no misfires). Once per timer run. */
+var MMV = { bursts: [], lastMove: 0, box: null, filed: false };
+function mmvReset(){ MMV.bursts = []; MMV.lastMove = 0; MMV.box = null; }
+function mmvLive(){
+  try {
+    if (typeof trkRunning === 'undefined' || !trkRunning || !trkOwns) return false;
+    if (document.visibilityState !== 'visible' || !document.hasFocus()) return false;
+    if (typeof trkInBioBreak === 'function' && trkInBioBreak()) return false;
+    if (/break|lunch/i.test(String(trkRunning.category || '') + ' ' + String(trkRunning.task || ''))) return false;
+    return true;
+  } catch(e){ return false; }
+}
+function mmvMove(e){
+  if (MMV.filed) return;
+  if (!mmvLive()) { mmvReset(); return; }
+  var now = Date.now(), x = e.screenX, y = e.screenY;
+  if (!MMV.box) MMV.box = { x0: x, x1: x, y0: y, y1: y };
+  else { MMV.box.x0 = Math.min(MMV.box.x0, x); MMV.box.x1 = Math.max(MMV.box.x1, x); MMV.box.y0 = Math.min(MMV.box.y0, y); MMV.box.y1 = Math.max(MMV.box.y1, y); }
+  if (MMV.box.x1 - MMV.box.x0 > 16 || MMV.box.y1 - MMV.box.y0 > 16) { MMV.box = { x0: x, x1: x, y0: y, y1: y }; MMV.bursts = [now]; MMV.lastMove = now; return; }   // the pointer travelled: a hand
+  if (!MMV.lastMove || now - MMV.lastMove >= 1500) { MMV.bursts.push(now); if (MMV.bursts.length > 400) MMV.bursts.shift(); }
+  MMV.lastMove = now;
+  mmvJudge(now);
+}
+function mmvJudge(now){
+  var b = MMV.bursts; if (MMV.filed || b.length < 8 || now - b[0] < 600000) return false;
+  var gaps = []; for (var i = 1; i < b.length; i++) gaps.push(b[i] - b[i-1]);
+  var mean = gaps.reduce(function(a, c){ return a + c; }, 0) / gaps.length;
+  if (mean < 2000 || mean > 180000) return false;
+  var sd = Math.sqrt(gaps.reduce(function(a, c){ return a + (c - mean) * (c - mean); }, 0) / gaps.length);
+  if (sd / mean > 0.08) return false;
+  MMV.filed = true;
+  var mins = Math.round((now - b[0]) / 60000);
+  try { conductReport('fake', Math.round((now - b[0]) / 1000), 'mouse mover: the pointer moved a few pixels every ' + Math.round(mean / 1000) + ' s for ' + mins + ' min with no key, click or scroll', 'mouse'); } catch(_c){}
+  try { if (typeof pcLog === 'function') pcLog('mouse_mover', 0); } catch(_p){}
+  try { showToast('The pointer has been moving by itself on a steady beat. A mouse mover is not work. This is recorded under Conduct.'); } catch(_t){}
+  return true;
+}
+(function(){
+  try {
+    document.addEventListener('mousemove', mmvMove, { passive: true, capture: true });
+    ['keydown', 'mousedown', 'wheel', 'touchstart', 'pointerdown'].forEach(function(t){ document.addEventListener(t, mmvReset, { passive: true, capture: true }); });
+    window.addEventListener('blur', mmvReset);
+  } catch(e){}
+})();
 // ── ACTIVITY / INACTIVITY DETECTION ──
 function trkInBioBreak() {
   if (typeof _phtNow !== 'function' || typeof BIO_TIMES === 'undefined') return false;
@@ -16230,7 +16321,7 @@ function pcSchedule(){
   var wait = PC_MIN_MS + Math.random() * (PC_MAX_MS - PC_MIN_MS);
   _pcTimer = setTimeout(pcFire, wait);
 }
-function pcStart(){ _pcLastVerified = Date.now(); try{ HKG.flagged = false; HKG.repeatStart = 0; }catch(e){} pcSchedule(); }   // hooked into timer start
+function pcStart(){ _pcLastVerified = Date.now(); try{ HKG.flagged = false; HKG.filed = false; HKG.repeatStart = 0; }catch(e){} try{ MMV.filed = false; mmvReset(); }catch(e){} pcSchedule(); }   // hooked into timer start
 function pcStop(){ pcClearTimer(); pcCloseModal(); }               // hooked into timer stop
 function pcFire(){
   if (!pcActiveTimerOk()) { pcSchedule(); return; }
@@ -20101,7 +20192,8 @@ function playDemeritWarning() {
 // ══════════════════════════════════════════
 // BIO BREAK REMINDERS (Philippine Time)
 // ══════════════════════════════════════════
-var BIO_TIMES = [[9,30],[11,0],[14,30],[16,0],[21,30],[23,0],[2,30],[4,0]];
+/* Dec 13 (Jeth): bio breaks follow the camera hours — night shift 2, 3, 4, 5 and 6 AM; day shift 2, 3, 4, 5 and 6 PM. */
+var BIO_TIMES = [[2,0],[3,0],[4,0],[5,0],[6,0],[14,0],[15,0],[16,0],[17,0],[18,0]];
 
 function _bioFmt(h, m) {
   var ap = h >= 12 ? 'PM' : 'AM'; var hh = h % 12; if (hh === 0) hh = 12;
@@ -20222,7 +20314,225 @@ function bubbleGroove(ctx, vol) {
   };
 }
 
-// Bio-break sound = "Bubble Rise · Groove" (picked by Jeth, Oct 2026). force=true ignores "Mute sound today" (previews).
+// ── BIO-BREAK MUSIC ENGINE (Dec 13, 2026) ─────────────────────────────────────────────────────────
+// One shared set of Web Audio instruments for the bio-break options. Original synthesis — no samples,
+// nothing licensed. bioEngine(ctx, vol, opt) builds its own compressor + reverb on ctx.destination and
+// returns the instruments; every track ends with E.done(seconds) → { dur, stop() } (same shape as bubbleGroove).
+function bioEngine(ctx, vol, opt) {
+  opt = opt || {};
+  var T0 = ctx.currentTime + 0.06, nodes = [], sr = ctx.sampleRate;
+  var bus = ctx.createGain(); bus.gain.value = (vol == null ? 0.85 : vol) * (opt.gain || 1);
+  var comp = ctx.createDynamicsCompressor();
+  comp.threshold.value = -14; comp.ratio.value = 4; comp.knee.value = 10; comp.attack.value = 0.004; comp.release.value = 0.2;
+  bus.connect(comp); comp.connect(ctx.destination);
+  var seed = opt.seed || 7;
+  function rnd() { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }
+  var ir = ctx.createBuffer(2, Math.floor(sr * (opt.revLen || 2.2)), sr);
+  for (var c = 0; c < 2; c++) { var d = ir.getChannelData(c); for (var i = 0; i < d.length; i++) d[i] = (rnd() * 2 - 1) * Math.pow(1 - i / d.length, opt.revDecay || 3); }
+  var rev = ctx.createConvolver(); rev.buffer = ir;
+  var rg = ctx.createGain(); rg.gain.value = (opt.rev == null ? 0.3 : opt.rev); rev.connect(rg); rg.connect(comp);
+  var wb = ctx.createBuffer(1, sr * 2, sr), wd = wb.getChannelData(0);
+  for (var k = 0; k < wd.length; k++) wd[k] = rnd() * 2 - 1;
+
+  function N(m) { return 440 * Math.pow(2, (m - 69) / 12); }
+  function out(g, wet, pan) {
+    var last = g;
+    if (pan && ctx.createStereoPanner) { var p = ctx.createStereoPanner(); p.pan.value = pan; g.connect(p); last = p; }
+    last.connect(bus);
+    if (wet) { var s = ctx.createGain(); s.gain.value = wet; last.connect(s); s.connect(rev); }
+  }
+  function shape(g, t, a, pk, dec, hold) {
+    pk = Math.max(pk, 0.0002);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(pk, t + a);
+    if (hold) g.gain.setValueAtTime(pk, t + a + hold);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + a + (hold || 0) + dec);
+  }
+  // osc(type, freq, t, attack, peak, decay, o): o.from/o.to/o.gt glide · o.detune · o.lp(+lpTo/lpT/q) · o.bp/bq
+  //   · o.vib [rate, depth (fraction of f), fade-in] · o.trem [rate, depth] · o.hold (sustain seconds) · o.wet · o.pan
+  function osc(type, f, t, a, pk, dec, o) {
+    o = o || {};
+    var stopAt = t + a + (o.hold || 0) + dec + 0.05;
+    var x = ctx.createOscillator(), g = ctx.createGain(); x.type = type;
+    x.frequency.setValueAtTime(o.from || f, t);
+    if (o.from) x.frequency.exponentialRampToValueAtTime(f, t + (o.gt || 0.06));
+    if (o.to) x.frequency.exponentialRampToValueAtTime(o.to, t + (o.gt || 0.09));
+    if (o.detune) x.detune.value = o.detune;
+    if (o.vib) {
+      var l = ctx.createOscillator(), lg = ctx.createGain(); l.frequency.value = o.vib[0];
+      lg.gain.setValueAtTime(0, t); lg.gain.linearRampToValueAtTime(f * o.vib[1], t + (o.vib[2] || 0.25));
+      l.connect(lg); lg.connect(x.frequency); l.start(t); l.stop(stopAt); nodes.push(l);
+    }
+    var last = x;
+    if (o.lp) {
+      var fl = ctx.createBiquadFilter(); fl.type = 'lowpass'; fl.Q.value = o.q || 0.7;
+      fl.frequency.setValueAtTime(o.lp, t);
+      if (o.lpTo) fl.frequency.exponentialRampToValueAtTime(o.lpTo, t + (o.lpT || 0.15));
+      last.connect(fl); last = fl;
+    }
+    if (o.bp) { var fb = ctx.createBiquadFilter(); fb.type = 'bandpass'; fb.Q.value = o.bq || 2; fb.frequency.value = o.bp; last.connect(fb); last = fb; }
+    if (o.trem) {
+      var tg = ctx.createGain(); tg.gain.value = 1 - o.trem[1];
+      var tl = ctx.createOscillator(), tlg = ctx.createGain(); tl.frequency.value = o.trem[0]; tlg.gain.value = o.trem[1];
+      tl.connect(tlg); tlg.connect(tg.gain); last.connect(tg); last = tg; tl.start(t); tl.stop(stopAt); nodes.push(tl);
+    }
+    last.connect(g); shape(g, t, a, pk, dec, o.hold); out(g, o.wet || 0, o.pan);
+    x.start(t); x.stop(stopAt); nodes.push(x);
+  }
+  function noise(t, type, freq, q, pk, dec, o) {
+    o = o || {};
+    var s = ctx.createBufferSource(); s.buffer = wb; s.loop = true;
+    var f = ctx.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
+    if (o.fTo) { f.frequency.setValueAtTime(freq, t); } if (o.fTo) f.frequency.exponentialRampToValueAtTime(o.fTo, t + (o.a || 0.001) + (o.hold || 0) + dec);
+    var g = ctx.createGain(); s.connect(f); f.connect(g);
+    shape(g, t, o.a || 0.001, pk, dec, o.hold); out(g, o.wet || 0, o.pan);
+    s.start(t, (t * 7.31) % 1.5); s.stop(t + (o.a || 0.001) + (o.hold || 0) + dec + 0.05); nodes.push(s);
+  }
+  // Karplus–Strong plucked string (nylon guitar, kalimba body). Buffers are cached per note.
+  var ksCache = {};
+  function ksBuf(m, dur, damp, bright) {
+    var key = m + '|' + dur + '|' + damp + '|' + bright; if (ksCache[key]) return ksCache[key];
+    var f = N(m), P = Math.max(2, Math.round(sr / f)), len = Math.floor(sr * dur);
+    var b = ctx.createBuffer(1, len, sr), dd = b.getChannelData(0), line = new Float32Array(P), i, j;
+    for (i = 0; i < P; i++) line[i] = rnd() * 2 - 1;
+    var passes = Math.round((1 - bright) * 6);
+    for (var p2 = 0; p2 < passes; p2++) for (i = 1; i < P; i++) line[i] = 0.5 * (line[i] + line[i - 1]);
+    var idx = 0, pk = 0;
+    for (j = 0; j < len; j++) { var cur = line[idx], nx = line[(idx + 1) % P]; dd[j] = cur; if (Math.abs(cur) > pk) pk = Math.abs(cur); line[idx] = damp * 0.5 * (cur + nx); idx = (idx + 1) % P; }
+    if (pk > 0) for (j = 0; j < len; j++) dd[j] /= pk;
+    for (j = 0; j < Math.min(len, 64); j++) dd[j] *= j / 64;          // no click at the start
+    var r = { buf: b, rate: f * P / sr }; ksCache[key] = r; return r;
+  }
+  function pluck(t, m, v, dur, o) {
+    o = o || {};
+    var k = ksBuf(m, dur, o.damp || 0.995, o.bright == null ? 0.5 : o.bright);
+    var s = ctx.createBufferSource(); s.buffer = k.buf; s.playbackRate.value = k.rate;
+    var g = ctx.createGain(); g.gain.setValueAtTime(v, t); g.gain.setValueAtTime(v, t + dur * 0.75); g.gain.linearRampToValueAtTime(0.0001, t + dur);
+    var last = s;
+    if (o.lp) { var fl = ctx.createBiquadFilter(); fl.type = 'lowpass'; fl.frequency.value = o.lp; s.connect(fl); last = fl; }
+    last.connect(g); out(g, o.wet || 0, o.pan);
+    s.start(t); s.stop(t + dur + 0.02); nodes.push(s);
+  }
+
+  // ── drums ──
+  function kick(t, v) { osc('sine', 52, t, 0.002, v, 0.32, { from: 165, gt: 0.11 }); osc('sine', 90, t, 0.002, v * 0.45, 0.1, { from: 240, gt: 0.04 }); noise(t, 'highpass', 3500, 0.7, v * 0.08, 0.012); }
+  function softKick(t, v) { osc('sine', 56, t, 0.004, v, 0.26, { from: 120, gt: 0.08 }); }
+  function snare(t, v, o) { o = o || {}; noise(t, 'bandpass', o.f || 1900, 0.8, v, o.dec || 0.16, { wet: o.wet == null ? 0.25 : o.wet }); osc('triangle', 185, t, 0.002, v * 0.5, 0.09, { from: 260, gt: 0.03 }); }
+  function clap(t, v) { [0, 0.011, 0.022].forEach(function (x) { noise(t + x, 'bandpass', 1450, 0.9, v * 0.75, 0.02); }); noise(t + 0.03, 'bandpass', 1350, 0.8, v, 0.16, { wet: 0.28 }); }
+  function snap(t, v, pan) { noise(t, 'bandpass', 2600, 1.4, v, 0.05, { wet: 0.25, pan: pan }); osc('sine', 1700, t, 0.001, v * 0.3, 0.02, { pan: pan }); }
+  function hat(t, v, open, pan) { noise(t, 'highpass', 7600, 0.7, v, open ? 0.2 : 0.035, { pan: pan == null ? 0.22 : pan }); }
+  function rim(t, v, pan) { noise(t, 'bandpass', 1800, 4, v * 0.7, 0.03, { pan: pan }); osc('sine', 820, t, 0.001, v * 0.5, 0.035, { pan: pan }); }
+  function shaker(t, v, pan) { noise(t, 'highpass', 6200, 0.8, v, 0.05, { a: 0.012, pan: pan == null ? -0.25 : pan }); }
+  function brush(t, v) { noise(t, 'bandpass', 2600, 0.6, v, 0.2, { a: 0.05, wet: 0.2 }); }
+  function ride(t, v) { noise(t, 'highpass', 8000, 0.6, v * 0.6, 0.35, { pan: 0.3 }); osc('sine', 4840, t, 0.001, v * 0.16, 0.5, { pan: 0.3 }); osc('sine', 6950, t, 0.001, v * 0.07, 0.3, { pan: 0.3 }); }
+  function triangleTing(t, v) { osc('sine', 3520, t, 0.002, v, 0.9, { wet: 0.3, pan: 0.35 }); osc('sine', 5280, t, 0.002, v * 0.3, 0.5, { pan: 0.35 }); }
+  function crash(t, v) { noise(t, 'highpass', 5200, 0.5, v, 1.4, { wet: 0.4 }); }
+  function riser(t, dur, v) { noise(t, 'bandpass', 600, 0.8, v, 0.08, { a: dur, fTo: 6000, wet: 0.35 }); }
+  function crackle(t0, dur, v) {
+    var n = Math.floor(dur * 12);
+    for (var i = 0; i < n; i++) { var tt = t0 + rnd() * dur; noise(tt, 'highpass', 2500 + rnd() * 4500, 1, v * (0.25 + rnd() * 0.75), 0.003 + rnd() * 0.006, { pan: rnd() * 1.2 - 0.6 }); }
+    noise(t0, 'bandpass', 1100, 0.5, v * 0.12, 0.3, { a: 0.3, hold: Math.max(0.1, dur - 0.6) });
+  }
+
+  // ── pitched ──
+  function bass(t, m, dur, v) { v = v || 0.2; var f = N(m); osc('triangle', f, t, 0.006, v, dur, { lp: 750 }); osc('sine', f, t, 0.006, v * 0.85, dur); }
+  function slap(t, m, dur, v) { var f = N(m); osc('triangle', f, t, 0.002, v, dur, { lp: 2600, lpTo: 550, lpT: 0.12, q: 2 }); osc('sine', f, t, 0.002, v * 0.8, dur); osc('square', f * 2, t, 0.001, v * 0.12, 0.035, { lp: 3200 }); }
+  function sawBass(t, m, dur, v) { var f = N(m); osc('sawtooth', f, t, 0.004, v, dur, { lp: 1500, lpTo: 260, lpT: dur, q: 4 }); osc('sine', f, t, 0.004, v * 0.6, dur); }
+  function marimba(t, m, v, pan) { var f = N(m); osc('sine', f, t, 0.002, v, 0.5, { wet: 0.22, pan: pan }); osc('sine', f * 4, t, 0.001, v * 0.22, 0.07, { pan: pan }); osc('sine', f * 10, t, 0.001, v * 0.04, 0.025, { pan: pan }); }
+  function glock(t, m, v, pan) { var f = N(m); osc('sine', f, t, 0.002, v, 1.3, { wet: 0.45, pan: pan }); osc('sine', f * 2.76, t, 0.001, v * 0.25, 0.35, { wet: 0.4, pan: pan }); osc('sine', f * 5.4, t, 0.001, v * 0.1, 0.12, { pan: pan }); }
+  function bell(t, m, v, pan) { var f = N(m); osc('sine', f, t, 0.005, v, 1.9, { wet: 0.5, pan: pan }); osc('sine', f * 3, t, 0.003, v * 0.14, 0.6, { wet: 0.5, pan: pan }); osc('triangle', f * 2, t, 0.004, v * 0.1, 0.9, { wet: 0.45, pan: pan }); }
+  function epiano(t, m, v, dur, pan) { var f = N(m); osc('sine', f, t, 0.004, v, dur, { wet: 0.28, pan: pan, trem: [4.5, 0.16] }); osc('sine', f * 2, t, 0.002, v * 0.2, dur * 0.3, { pan: pan }); osc('sine', f * 7.02, t, 0.001, v * 0.05, 0.05, { pan: pan }); }
+  function vibes(t, m, v, dur, pan) { var f = N(m); osc('sine', f, t, 0.003, v, dur, { wet: 0.4, pan: pan, trem: [5.5, 0.32] }); osc('sine', f * 4, t, 0.001, v * 0.12, 0.15, { pan: pan }); }
+  function kalimba(t, m, v, pan) { var f = N(m); osc('sine', f, t, 0.002, v, 0.85, { wet: 0.35, pan: pan }); osc('sine', f * 5.95, t, 0.001, v * 0.13, 0.08, { pan: pan }); pluck(t, m, v * 0.32, 0.55, { damp: 0.99, bright: 0.3, pan: pan }); }
+  function flute(t, m, v, dur, pan) {
+    var f = N(m), h = Math.max(0.05, dur - 0.32);
+    osc('sine', f, t, 0.06, v, 0.26, { hold: h, vib: [5.2, 0.006, 0.35], wet: 0.4, pan: pan });
+    osc('sine', f * 2, t, 0.06, v * 0.1, 0.2, { hold: h, wet: 0.3, pan: pan });
+    noise(t, 'bandpass', Math.min(f * 1.5, 9000), 5, v * 0.5, 0.12, { a: 0.04, pan: pan, wet: 0.2 });
+  }
+  function chip(t, m, v, dur, type) { osc(type || 'square', N(m), t, 0.003, v, 0.05, { hold: Math.max(0.01, dur - 0.06), lp: 4800 }); }
+  function lead(t, m, v, dur, o) {
+    o = o || {}; var f = N(m), h = Math.max(0.05, dur - 0.25);
+    [-9, 9].forEach(function (dt, i) { osc('sawtooth', f, t, 0.02, v, 0.22, { hold: h, detune: dt, lp: o.lp || 2600, vib: [5.6, 0.004, 0.3], wet: 0.35, pan: i ? 0.18 : -0.18 }); });
+  }
+  function pad(t, ms, dur, o) {
+    o = o || {};
+    ms.forEach(function (m, i) { osc(o.type || 'sawtooth', N(m), t, o.a || 0.3, o.v || 0.016, o.rel || 0.6, { hold: Math.max(0.1, dur - (o.a || 0.3) - 0.3), lp: o.lp || 1100, detune: (i % 2 ? 7 : -7), wet: 0.4 }); });
+  }
+  function pluckSyn(t, m, v, pan) { var f = N(m); osc('sawtooth', f, t, 0.003, v, 0.28, { lp: 3400, lpTo: 480, lpT: 0.2, q: 3, wet: 0.25, pan: pan }); osc('square', f / 2, t, 0.003, v * 0.25, 0.18, { lp: 1500, pan: pan }); }
+  function clav(t, m, v, pan) { osc('square', N(m), t, 0.001, v, 0.11, { lp: 3600, lpTo: 900, lpT: 0.08, q: 6, pan: pan }); }
+  function brass(t, ms, v, dur) { ms.forEach(function (m, i) { osc('sawtooth', N(m), t, 0.03, v, 0.18, { hold: Math.max(0.02, dur), lp: 650, lpTo: 2800, lpT: 0.09, detune: (i % 2 ? 6 : -6), wet: 0.25, pan: (i - (ms.length - 1) / 2) * 0.15 }); }); }
+  function roll(t, ms, gap, fn) { ms.forEach(function (m, i) { fn(t + i * gap, m, i); }); }
+
+  function done(DUR) {
+    return {
+      dur: DUR,
+      stop: function () {
+        try { var t = ctx.currentTime; bus.gain.cancelScheduledValues(t); bus.gain.setValueAtTime(bus.gain.value, t); bus.gain.linearRampToValueAtTime(0.0001, t + 0.25); } catch (e) {}
+        setTimeout(function () { nodes.forEach(function (x) { try { x.stop(); } catch (e) {} }); try { bus.disconnect(); rg.disconnect(); } catch (e) {} }, 300);
+      }
+    };
+  }
+  return { T0: T0, N: N, rnd: rnd, osc: osc, noise: noise, pluck: pluck, kick: kick, softKick: softKick, snare: snare, clap: clap, snap: snap,
+    hat: hat, rim: rim, shaker: shaker, brush: brush, ride: ride, triangleTing: triangleTing, crash: crash, riser: riser, crackle: crackle,
+    bass: bass, slap: slap, sawBass: sawBass, marimba: marimba, glock: glock, bell: bell, epiano: epiano, vibes: vibes, kalimba: kalimba,
+    flute: flute, chip: chip, lead: lead, pad: pad, pluckSyn: pluckSyn, clav: clav, brass: brass, roll: roll, done: done };
+}
+
+// 4 · Coffee Break Jazz — UP-TEMPO (Dec 13, Jeth: "Coffee Break Jazz — just make it energetic")
+// 168 BPM big-band swing: driving ride + hi-hat on 2 & 4, walking bass, horn-section hits, bebop vibes line,
+// snare fill into a band hit on C 6/9 with a crash, then a short final "button". Original — written for JMB.
+function bioJazzUp(ctx, vol) {
+  var E = bioEngine(ctx, vol, { seed: 43, rev: 0.26, gain: 0.86 }), T = E.T0, b = 60 / 168, sw = 0.64;
+  function at(tb, p) { return tb + (Math.floor(p / 2) + (p % 2 ? sw : 0)) * b; }        // swung 8th position → time
+  var C = [52, 55, 59, 62], A7 = [55, 61, 64, 67], DM = [53, 57, 60, 64], G7 = [53, 59, 64, 65], EM = [50, 55, 59, 62];
+  var BARS = [
+    { c1: C,  c2: A7, walk: [36, 40, 45, 39], mel: [[0, 79], [1, 76], [2, 74], [3, 72], [4, 73], [5, 76], [6, 79], [7, 82]], horn: [[0, 0.16], [3, 0.12]] },
+    { c1: DM, c2: G7, walk: [38, 41, 43, 41], mel: [[0, 81], [1, 77], [2, 74], [3, 72], [4, 71], [6, 74], [7, 77]],          horn: [[7, 0.2]] },
+    { c1: EM, c2: A7, walk: [40, 43, 45, 39], mel: [[0, 79], [2, 83], [3, 81], [4, 79], [5, 76], [6, 73], [7, 76]],          horn: [[0, 0.16], [3, 0.12]] },
+    { c1: DM, c2: G7, walk: [38, 41, 43, 47], mel: [[0, 77], [1, 81], [2, 84], [3, 83], [4, 82], [5, 81], [6, 79], [7, 77]], horn: [[7, 0.2]] },
+    { c1: C,  c2: A7, walk: [36, 40, 45, 39], mel: [[0, 76], [2, 79], [3, 84], [4, 85], [6, 84], [7, 82]],                    horn: [[0, 0.16], [3, 0.12], [5, 0.12]] },
+    { c1: DM, c2: G7, walk: [38, 41, 43, 47], mel: [[0, 86], [1, 84], [2, 81], [3, 77], [4, 83], [6, 79], [7, 74]],          horn: [[1, 0.12], [3, 0.12], [7, 0.2]] }
+  ];
+  function hornHit(t, ms, len, v) { E.brass(t, ms.map(function (m) { return m + 12; }), v || 0.034, len); }
+  BARS.forEach(function (bar, n) {
+    var tb = T + n * 4 * b;
+    // drums — ride swing, hat on 2 & 4, feathered kick, snare comping
+    [0, 1, 1 + sw, 2, 3, 3 + sw].forEach(function (x, i) { E.ride(tb + x * b, i % 3 === 0 ? 0.075 : 0.055); });
+    E.hat(tb + b, 0.05, false, -0.25); E.hat(tb + 3 * b, 0.05, false, -0.25);
+    for (var q = 0; q < 4; q++) E.softKick(tb + q * b, 0.12);
+    E.snare(at(tb, 3), 0.05, { f: 2100, dec: 0.08, wet: 0.12 }); E.snare(at(tb, 7), 0.06, { f: 2100, dec: 0.08, wet: 0.12 });
+    // walking bass
+    bar.walk.forEach(function (m, k) { E.bass(tb + k * b, m, 0.8 * b, 0.23); });
+    // piano comping (Charleston on each chord)
+    [[0, bar.c1], [1 + sw, bar.c1], [2, bar.c2], [3 + sw, bar.c2]].forEach(function (x) { x[1].forEach(function (m, i) { E.epiano(tb + x[0] * b + i * 0.008, m, 0.036, 0.32 * b, -0.18); }); });
+    // horn section hits (kick + snare accent under each)
+    bar.horn.forEach(function (h) { var t = at(tb, h[0]), ch = h[0] < 4 ? bar.c1 : bar.c2; if (h[0] === 7) ch = BARS[(n + 1) % BARS.length].c1; hornHit(t, ch, h[1]); E.snare(t, 0.13, { f: 1900, dec: 0.1, wet: 0.2 }); E.kick(t, 0.28); });
+    // bebop vibes line
+    bar.mel.forEach(function (x) { E.vibes(at(tb, x[0]), x[1], 0.1, 0.36, 0.2); });
+  });
+  // bar 7 — band kicks on G7, triplet snare fill into the ending
+  var tf = T + 24 * b, G7alt = [53, 59, 63, 68];
+  [[0, 0.16], [1 + sw, 0.14], [2 + sw, 0.12]].forEach(function (k) { hornHit(tf + k[0] * b, G7alt, k[1], 0.036); E.kick(tf + k[0] * b, 0.34); E.snare(tf + k[0] * b, 0.14, { f: 1900, dec: 0.1 }); E.crash(tf + k[0] * b, k[0] ? 0.025 : 0.04); });
+  E.bass(tf, 43, 0.4, 0.23); E.bass(tf + (1 + sw) * b, 42, 0.35, 0.22); E.bass(tf + (2 + sw) * b, 41, 0.35, 0.22); E.bass(tf + 3.5 * b, 37, 0.3, 0.22);
+  for (var r = 0; r < 6; r++) E.snare(tf + 3 * b + r * b / 6, 0.06 + r * 0.025, { f: 2000, dec: 0.07, wet: 0.15 });
+  E.vibes(tf + 3 * b, 74, 0.09, 0.2, 0.2); E.vibes(tf + 3.33 * b, 79, 0.09, 0.2, 0.2); E.vibes(tf + 3.66 * b, 83, 0.09, 0.2, 0.2);
+  // ENDING — big band hit on C 6/9 (C E G A D) with crash and a vibes run, then a short button
+  var te = T + 28 * b, C69 = [52, 57, 62, 64, 67];
+  E.kick(te, 0.55); E.crash(te, 0.09); E.snare(te, 0.18, { f: 1800, dec: 0.25, wet: 0.35 });
+  E.brass(te, [64, 69, 74, 76, 79], 0.033, 1.15);
+  C69.forEach(function (m, i) { E.epiano(te + i * 0.01, m, 0.045, 1.6, (i - 2) * 0.12); });
+  E.bass(te, 36, 1.4, 0.24);
+  E.roll(te + 0.08, [72, 76, 79, 81, 84, 88, 91], 0.055, function (t, m, i) { E.vibes(t, m, 0.085, 1.0, (i - 3) * 0.12); });
+  for (var s = 0; s < 8; s++) E.ride(te + 0.2 + s * 0.12, 0.03);
+  var tbtn = te + 1.55;                                                                       // the button
+  E.kick(tbtn, 0.5); E.crash(tbtn, 0.07); E.snare(tbtn, 0.2, { f: 1800, dec: 0.2, wet: 0.3 });
+  E.brass(tbtn, [64, 69, 74, 76, 79, 84], 0.034, 0.22); E.bass(tbtn, 36, 0.5, 0.24); E.bass(tbtn, 48, 0.5, 0.14);
+  E.bell(tbtn + 0.02, 88, 0.06, 0.2);
+  return E.done(tbtn - T + 1.6);
+}
+
+// Bio-break sound = "Coffee Break Jazz · Up-tempo" (picked by Jeth, Dec 13 2026: "Coffee Break Jazz — just make it energetic"); was Bubble Rise · Groove (Oct 2026). force=true ignores "Mute sound today" (previews).
 var _bioSnd = null;
 function _bioDayKey() { try { if (typeof shiftDate === 'function') { var d = shiftDate(); if (d) return String(d); } } catch(e) {} return _phtNow().dateKey; }
 function bioMutedToday() { try { return localStorage.getItem('bio_mute_day') === _bioDayKey(); } catch(e) { return false; } }
@@ -20230,7 +20540,7 @@ function playBioBreakSound(force) {
   if (!_ensureAudio()) return;
   if (!force && bioMutedToday()) return;
   try { if (_bioSnd) _bioSnd.stop(); } catch(e) {}
-  try { _bioSnd = bubbleGroove(_ac, 0.85); } catch(e) { _bioSnd = null; }
+  try { _bioSnd = bioJazzUp(_ac, 0.85); } catch(e) { try { _bioSnd = bubbleGroove(_ac, 0.85); } catch(_e2) { _bioSnd = null; } }
 }
 function stopBioBreakSound() { try { if (_bioSnd) _bioSnd.stop(); } catch(e) {} _bioSnd = null; }
 // Preview: plays the sound AND shakes the button so you can see both
@@ -20455,11 +20765,11 @@ function _bioEnforce() {
       + '&full_name=' + encodeURIComponent(nm)
       + '&category=' + encodeURIComponent('☕ Break')
       + '&infraction=' + encodeURIComponent('Bio break over 5 minutes — not back (face check) when the countdown ended (auto)')
-      + '&points=0.30&by=' + encodeURIComponent('Auto — bio-break guard')
+      + '&points=0.10&by=' + encodeURIComponent('Auto — bio-break guard')
       + '&source=auto_bio&key=' + encodeURIComponent(key) + '&_=' + Date.now());
   } catch(e) {}
-  try { bumpDemeritDisplay(0.30); } catch(e) {}
-  try { if (typeof showToast === 'function') showToast('Bio break ran past 5 minutes — timer stopped at the 5-minute mark · 0.30 demerit logged.'); } catch(e) {}
+  try { bumpDemeritDisplay(0.10); } catch(e) {}
+  try { if (typeof showToast === 'function') showToast('Bio break ran past 5 minutes. The timer stopped at the 5-minute mark. 1 Conduct point recorded.'); } catch(e) {}
 }
 /* ── Dec 13: "Bio break is over — scan your face to continue". The stop at 5:00 stays (nothing after it is paid); when the VA is
    back, one face scan (own face + blink) starts the SAME task again by itself — no picking the task, no second face check. ── */
@@ -27059,7 +27369,7 @@ async function wfhSubmit(btn){
    hard-refresh — "I uploaded it twice and nothing changed." Now every open tab checks the
    server every 10 minutes; when a new build is detected it reloads itself — immediately if
    no task timer is running, or the moment the timer stops (never mid-task). */
-var PORTAL_BUILD='2026-12-13-A';
+var PORTAL_BUILD='2026-12-13-B';
 (function(){
   var pending=false;
   setInterval(function(){
@@ -34575,6 +34885,21 @@ var TA=(function(){
    this browser; a VA who was offline during the update sees it on their next sign-in. Add an entry here (newest
    first) with every build that changes something a VA will notice. */
 var PORTAL_NOTES=[
+  { build:'2026-12-13-B', version:'2026.12.13b', date:'December 13, 2026',
+    summary:'New bio break times, new Conduct points and an easier face check.',
+    items:[
+      'Easier face check to start: blink slowly once. If your camera cannot read the blink, turning your head counts from the second try.',
+      'Night shift: bio breaks are at 2, 3, 4, 5 and 6 AM.',
+      'Day shift: bio breaks are at 2, 3, 4, 5 and 6 PM.',
+      'Each break is still 5 minutes and ends with your face scan.',
+      'New bio break music: an upbeat jazz tune.',
+      'Conduct is 100 points a month. Each time now counts, with these points off:',
+      'Someone else at your laptop, or starting your timer for you: 3. Away from your desk 10 minutes or more, not on a break: 3.',
+      'Asleep on camera (eyes closed for 20 seconds): 2, every time it happens. Face check failed 3 times in a row: 2. A held key or a mouse mover: 2.',
+      'Camera off or covered for 5 minutes: 1. Back late from a bio break: 1.',
+      'Anything else that happens again within 10 minutes counts once. A day never costs more than 5 points.',
+      'From 1 to 6 AM and 1 to 6 PM: if your eyes stay closed for 20 seconds, the timer stops and it counts as asleep. If it stops because you left, it counts as away only when you were gone 10 minutes or more.'
+    ] },
   { build:'2026-12-13-A', version:'2026.12.13', date:'December 13, 2026',
     summary:'Your face starts your timer.',
     items:[ 'Every Start and Resume now asks for a quick face check: look at the camera and blink once. Only you can start your timer.',
@@ -35694,7 +36019,7 @@ var WCAM = (function(){
       MODEL='https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite';
   var GRACE=10000, WARN=20, CAMOFF=30, FRAME_MS=2000, DET_MS=1000;
   /* Dec 13 (Jeth): the WATCH-ONLY camera — a lighter cadence, and the four things it records */
-  var SOFT_DET_MS=5000, SOFT_AWAY_MS=10*60*1000, SOFT_CAMOFF_MS=5*60*1000, SOFT_SLEEP_MS=60000, SOFT_NUDGE_MS=20000, SOFT_DARK=14, SOFT_DAY_MAX=12;   // Nov 7i (Jeth): no face → warning after 10 s, the timer stops at 30 s (was 3 + 10)
+  var SOFT_DET_MS=5000, SOFT_AWAY_MS=10*60*1000, SOFT_CAMOFF_MS=5*60*1000, SOFT_SLEEP_MS=20000, SOFT_NUDGE_MS=10000, SOFT_DARK=14, SOFT_DAY_MAX=12;   // Nov 7i (Jeth): no face → warning after 10 s, the timer stops at 30 s (was 3 + 10)
   var SUSTAIN=6*60*1000, FAST=90*1000, NEEDCHK=4*60*1000;   // Nov 5e: off the office network for 6 min before the camera is required
   var S={ emp:'', need:false, why:'', known:false, lastRef:0, st:'off', stream:null, track:null, cap:null, video:null, cv:null, cx:null, small:null,
     det:null, detP:null, detFail:false, detBusy:false, lastDet:0, lastGood:0, face:null, noSince:0, warnKind:'', warnUntil:0,
@@ -35721,10 +36046,14 @@ var WCAM = (function(){
      under the conduct" · "if they don't run timer, it doesn't need to judge the VA or watch the VA"): THE WATCH-ONLY CAMERA.
      Outside the camera hours (and off the watch list) the camera is on whenever a WORK timer runs — never on breaks, lunch or Idle,
      never with no timer. It never blocks Start / Resume and never stops the timer. It records, once per episode:
-       sleep  — eyes closed 60 s in a row (a nudge at 20 s), away — no face for 10 min (not a break),
+       sleep  — eyes closed 20 s in a row (a nudge at 10 s; Jeth Dec 13: "20 seconds … −2 every caught"), away — no face for 10 min (not a break),
        camoff — camera off, blocked or covered for 5 min, other — someone else's face (the identity check).
-     Each goes to the camera log and to the main backend (cam_viol, session-checked), which files ONE Conduct demerit per type per
-     day. The VA sees a short notice; a blocked camera shows a banner until it is back on. */
+     Each goes to the camera log and to the main backend (cam_viol, session-checked), which files a Conduct demerit PER INCIDENT
+     (13-B: asleep −2, away −3, camera off −1, someone else −3; the same kind within 10 min is one incident; at most 5 a day).
+     The VA sees a short notice; a blocked camera shows a banner until it is back on.
+     13-B also: in the camera hours, a stop for eyes closed is recorded as asleep, a stop for someone else as someone else, and a
+     stop for no face as away — only if the VA was gone 10 minutes or more (counted from the face leaving to the face or a key /
+     click coming back). */
   function idleTask(){ try{ var r=trkRunning; return !!(r && /^idle \(internal\)/i.test(String(r.project||'').trim())); }catch(e){ return false; } }
   function softOn(){ return /^JMB\d{3}$/.test(me()) && authed() && running() && !S.need && !idleTask() && onBreak()!=='break'; }
   function want(){ return authed() && ((S.need && inShift()) || softOn()); }
@@ -35952,10 +36281,30 @@ var WCAM = (function(){
     S.warnKind=''; S.warnUntil=0;
     try{ await stopTimer(); }catch(e){}
     try{ STOPAL.stopped('cam', 'Your timer stopped', kind==='cam' ? 'Your camera was off. Turn it on, then press Start / Resume.'
-      : kind==='id' ? (S.idWhy==='live' ? 'You did not do the quick face check. Press Start / Resume when you are back at your computer.' : S.idWhy==='unsure' ? 'We could not confirm it was you on the camera for 2 minutes. Face the camera with light on your face, then press Start / Resume.' : 'Someone other than you was on the camera. Your admin has been told.') : kind==='eyes' ? 'Your eyes were closed for 30 seconds. Wake up, then press Start / Resume.' : 'Nobody was on the camera for '+Math.max(secs, GRACE/1000+WARN)+' seconds. Sit in front of the camera, then press Start / Resume.'); }catch(e){}
-    log(kind==='cam'?'cam_off_stop':(kind==='id'?(S.idWhy==='live'?'live_stop':(S.idWhy==='unsure'?'face_unsure_stop':'face_mismatch_stop')):(kind==='eyes'?'eyes_closed_stop':'noface_stop')), kind==='eyes'?30:secs, note);
+      : kind==='id' ? (S.idWhy==='live' ? 'You did not do the quick face check. Press Start / Resume when you are back at your computer.' : S.idWhy==='unsure' ? 'We could not confirm it was you on the camera for 2 minutes. Face the camera with light on your face, then press Start / Resume.' : 'Someone other than you was on the camera. Your admin has been told.') : kind==='eyes' ? 'Your eyes were closed for 20 seconds. Wake up, then press Start / Resume.' : 'Nobody was on the camera for '+Math.max(secs, GRACE/1000+WARN)+' seconds. Sit in front of the camera, then press Start / Resume.'); }catch(e){}
+    log(kind==='cam'?'cam_off_stop':(kind==='id'?(S.idWhy==='live'?'live_stop':(S.idWhy==='unsure'?'face_unsure_stop':'face_mismatch_stop')):(kind==='eyes'?'eyes_closed_stop':'noface_stop')), kind==='eyes'?20:secs, note);
+    /* Dec 13 (Jeth): the camera hours record what the stop was for. Asleep −2 and someone else −3 at once; no face → away −3,
+       but only once the VA is back and was gone 10 minutes or more (awayBack). */
+    try{
+      if(kind==='eyes') conductReport('sleep', 20, 'eyes closed 20 s, the timer was stopped · '+note, 'hard', day());
+      else if(kind==='id' && S.idWhy==='other') conductReport('other', 0, 'someone else on the camera, the timer was stopped · '+note, 'hard', day());
+      else if(kind==='face'){ var from=S.noSince || (Date.now()-secs*1000); try{ localStorage.setItem('wcam_awayp_'+me(), JSON.stringify({ from:from, day:day(), note:String(note||'').slice(0,100) })); }catch(_l){} }
+    }catch(_cr){}
     S.noSince=0; paint(); pres(true);
   }
+  /* the VA is back after a no-face stop (face on the camera, or a key / click on the portal): away only if gone 10 min or more */
+  function awayBack(now){
+    var k='wcam_awayp_'+me(), o=null; try{ o=JSON.parse(localStorage.getItem(k)||'null'); }catch(e){ o=null; }
+    if(!o || !o.from) return false; try{ localStorage.removeItem(k); }catch(e){}
+    var gone=now-o.from; if(gone<0 || gone>8*3600e3) return false;
+    if(gone<SOFT_AWAY_MS){ log('hard_back', Math.round(gone/1000), 'back after '+Math.round(gone/60000)+' min, not recorded (under 10 min)'); return false; }
+    var t=''; try{ t=new Date(o.from).toLocaleTimeString('en-US', { timeZone:'Asia/Manila', hour:'numeric', minute:'2-digit' }); }catch(_t){}
+    conductReport('away', Math.round(gone/1000), 'no face from '+t+', back after '+Math.round(gone/60000)+' min (the timer was stopped) · '+(o.note||''), 'hard', o.day);
+    log('hard_away', Math.round(gone/1000), ('away '+Math.round(gone/60000)+' min · '+(o.note||'')).slice(0,280));
+    softNote('rec', SOFT_TXT.away[0], 'Nobody was at your laptop for '+Math.round(gone/60000)+' minutes and it was not a break. This takes 3 points off your Conduct score. Each time counts; a day never costs more than 5.');
+    return true;
+  }
+  (function(){ try{ ['keydown','mousedown','touchstart'].forEach(function(t){ document.addEventListener(t, function(){ try{ if(localStorage.getItem('wcam_awayp_'+me())) awayBack(Date.now()); }catch(_e){} }, { passive:true, capture:true }); }); }catch(e){} })();
   function enforce(now){
     if(S.firing) return;
     if(!S.need){ warnEnd(); S.noSince=0; softJudge(now); return; }   // Dec 13: watch-only — never stops the timer
@@ -35973,7 +36322,7 @@ var WCAM = (function(){
       if(S.face===false && !S.warnKind && now-S.noSince>=GRACE) warnStart('face', WARN);
       if(S.idBad && !S.warnKind) warnStart('id', WARN);      // Nov 7j (FACEID): someone else on the camera
       if(S.warnKind==='id' && !S.idBad) warnEnd();
-      if(S.sleepy && !S.idBad && !S.warnKind && S.face!==false) warnStart('eyes', WARN);   // Nov 7k (FACEID): eyes closed 10 s
+      if(S.sleepy && !S.idBad && !S.warnKind && S.face!==false) warnStart('eyes', 10);   // Nov 7k (FACEID): eyes closed 10 s · Dec 13 (Jeth): stopped and counted as asleep at 20 s (was 30)
       if(S.warnKind==='eyes' && !S.sleepy) warnEnd();
     }
     if(S.warnKind && now>=S.warnUntil) fire();
@@ -36076,16 +36425,16 @@ var WCAM = (function(){
   function softReset(){ S.sOff=0; S.sAway=0; S.sNudged=false; S.sEp={}; softBar(false); }
   function softDayKey(){ return 'wcam_soft_'+me()+'_'+day(); }
   function softCount(kind, add){ var o={}; try{ o=JSON.parse(localStorage.getItem(softDayKey())||'{}')||{}; }catch(e){ o={}; } if(add){ o[kind]=(o[kind]||0)+1; try{ localStorage.setItem(softDayKey(), JSON.stringify(o)); }catch(e){} } return o[kind]||0; }
-  var SOFT_TXT={ sleep:['Recorded: asleep on camera', 'Your eyes were closed for over a minute while your timer was running. This is recorded and lowers your Conduct score (once a day for this).'],
-                 away:['Recorded: away from your desk', 'Nobody was at your laptop for 10 minutes while your timer was running, and it was not a break. This is recorded and lowers your Conduct score (once a day for this).'],
-                 camoff:['Recorded: camera off', 'Your camera was off or covered for 5 minutes while your timer was running. This is recorded and lowers your Conduct score (once a day for this). Keep it on while you work.'],
-                 other:['Recorded: someone else on your camera', 'The camera saw someone other than you at your laptop while your timer was running. Only you can work on your timer. This is recorded and lowers your Conduct score.'] };
+  var SOFT_TXT={ sleep:['Recorded: asleep on camera', 'Your eyes were closed for over a minute while your timer was running. This takes 2 points off your Conduct score. Each time counts; a day never costs more than 5.'],
+                 away:['Recorded: away from your desk', 'Nobody was at your laptop for 10 minutes while your timer was running, and it was not a break. This takes 3 points off your Conduct score. Each time counts; a day never costs more than 5.'],
+                 camoff:['Recorded: camera off', 'Your camera was off or covered for 5 minutes while your timer was running. This takes 1 point off your Conduct score. Each time counts; a day never costs more than 5. Keep it on while you work.'],
+                 other:['Recorded: someone else on your camera', 'The camera saw someone other than you at your laptop while your timer was running. Only you can work on your timer. This takes 3 points off your Conduct score.'] };
   function softViol(kind, ms, note){
     S.sEp=S.sEp||{}; if(S.sEp[kind]) return; S.sEp[kind]=Date.now();          // once per episode
     if(softCount(kind)>=SOFT_DAY_MAX) return; softCount(kind, true);
     var secs=Math.round((ms||0)/1000), id=me(), d=day();
     log('soft_'+kind, secs, (note||taskNote()).slice(0,280));
-    try{ fetch(APPS_SCRIPT_URL+'?action=cam_viol&employee_id='+encodeURIComponent(id)+'&kind='+encodeURIComponent(kind)+'&secs='+secs+'&day='+encodeURIComponent(d)+
+    try{ fetch(APPS_SCRIPT_URL+'?action=cam_viol&employee_id='+encodeURIComponent(id)+'&kind='+encodeURIComponent(kind)+'&secs='+secs+'&day='+encodeURIComponent(d)+'&ctx=soft'+
       '&note='+encodeURIComponent(String(note||taskNote()).slice(0,140))+'&_='+Date.now()).catch(function(){}); }catch(e){}
     var t=SOFT_TXT[kind]||['Recorded',''];
     softNote('rec', t[0], t[1]);
@@ -36123,7 +36472,7 @@ var WCAM = (function(){
     if(cs && S.face!==false){
       var dd=now-cs;
       if(dd>=SOFT_NUDGE_MS && !S.sNudged){ S.sNudged=true; log('soft_nudge', Math.round(dd/1000), taskNote()); try{ FACEID.chime(); }catch(_c){}
-        softNote('nudge', 'Are you awake?', 'Your eyes have been closed for 20 seconds. Open your eyes. At 60 seconds it is recorded as sleeping.'); }
+        softNote('nudge', 'Are you awake?', 'Your eyes have been closed for 10 seconds. Open your eyes. At 20 seconds it is recorded as sleeping.'); }
       if(dd>=SOFT_SLEEP_MS) softViol('sleep', dd, 'eyes closed '+Math.round(dd/1000)+' s · '+taskNote());
     } else { if(S.sNudged){ S.sNudged=false; softNoteHide('nudge'); } if(S.sEp) delete S.sEp.sleep; }
     /* someone else on the camera (the Face ID identity check) */
@@ -36304,6 +36653,7 @@ var WCAM = (function(){
           if(!S.det && !S.detFail) loadDet();
           var f=await detect(cv);
           if(f!==null){ S.face=f; S.lastGood=Date.now(); }
+          if(f===true){ try{ if(localStorage.getItem('wcam_awayp_'+me())) awayBack(Date.now()); }catch(_ab){} }   // Dec 13: back after a no-face stop
           S.dark=(!S.need && S.soft) ? isDark(cv) : false;   // Dec 13: a covered camera
           if(watching() && Date.now()-S.lastFrame>=FRAME_MS) sendFrame(cv);
         }
@@ -36447,7 +36797,7 @@ var FACEID = (function(){
   async function status(force, who){
     var id=who||me(); if(!ID_RE.test(id)) return '';
     if(!force && S.stFor===id && S.status && Date.now()-S.stAt<5*60000) return S.status;
-    try{ var d=await rpc('face_status', { p_emp:id }); if(d && d.ok){ S.status=d.status; S.head=!!d.headshot; S.needsScan=!!d.needs_scan; S.waiting=!!d.waiting; S.needsScan3=!!d.needs_scan3; S.scanV=+d.scan_v||0; S.stAt=Date.now(); S.stFor=id; calLoad(id, d); } }catch(e){}
+    try{ var d=await rpc('face_status', { p_emp:id }); if(d && d.ok){ S.status=d.status; S.head=!!d.headshot; S.needsScan=!!d.needs_scan; S.waiting=!!d.waiting; S.needsScan3=!!d.needs_scan3; S.scanV=+d.scan_v||0; S.noLive=!!d.nolive; S.stAt=Date.now(); S.stFor=id; calLoad(id, d); } }catch(e){}
     return S.stFor===id ? S.status : '';
   }
 
@@ -36471,7 +36821,7 @@ var FACEID = (function(){
   function isClosed(ear){ return ear < closedThr(); }
   /* the blink at Start / Resume: a close is 45% of the way down (or the old 80% of open, whichever is easier), reopened at 72% */
   function blinkThr(eOpen){
-    var lid=0.8*eOpen, re=0.80*eOpen;
+    var lid=0.88*eOpen, re=0.86*eOpen;   // Dec 13 (JMB045 stuck at "we did not see you blink"): a 12% dip counts (was 20%) — low-res webcams barely show the lids close
     if(calOk() && S.cal.closed<eOpen){ var c=S.cal; lid=Math.max(lid, c.closed+0.55*(eOpen-c.closed)); re=Math.min(re, c.closed+0.72*(eOpen-c.closed)); }
     return { lid:lid, re:re };
   }
@@ -36913,6 +37263,14 @@ var FACEID = (function(){
     if(rr==='waiting' && !need){ camLog('start_face_pending', 'face scan sent to the admin — Start/Resume without a face match'); return pass(); }
     return false;
   }
+  /* Dec 13: failed face-check tries in a row for this VA on this laptop (a match or 30 min clears it) */
+  function failTally(id, add){
+    var k='fid_fails_'+id, o=null, now=Date.now(); try{ o=JSON.parse(localStorage.getItem(k)||'null'); }catch(e){ o=null; }
+    if(!o || now-(o.at||0)>30*60*1000) o={ n:0, at:now };
+    if(add){ o.n=(o.n||0)+1; o.at=now; } else o={ n:0, at:now };
+    try{ localStorage.setItem(k, JSON.stringify(o)); }catch(e){}
+    return o.n;
+  }
   /* a bio break that ran past 5 minutes: when the VA is back (their next Start / Resume passes the face gate) */
   function bioOverLog(id){
     var k='bio_over_'+id, o=null; try{ o=JSON.parse(localStorage.getItem(k)||'null'); }catch(e){ o=null; }
@@ -36945,8 +37303,11 @@ var FACEID = (function(){
         retry(false); run(); };
       function failOnce(text, note){
         fails++; camLog(L+'_refused', note+' · try '+fails);
-        if(fails>=3){ alertAdmin('liveness', null); msg(text+' This was try '+fails+' — your admin has been told.'); }
-        else msg(text+' Then press Try again.');
+        /* Dec 13 (Jeth: "failing to face check 3 times … two"): 3 failed tries in a row — across Close and reloads, reset by a match
+           or after 30 min — is a Conduct incident (−2). */
+        var rec=false; if(failTally(id, 1)>=3){ failTally(id, 0); rec=true; try{ conductReport('spoof', 0, 'face check failed 3 times in a row at '+where+' · '+note, bio?'bio':'start'); }catch(_c){} }
+        if(fails>=3){ alertAdmin('liveness', null); msg(text+' This was try '+fails+' — your admin has been told.'+(rec?' This is recorded under Conduct.':'')); }
+        else msg(text+(rec?' This is recorded under Conduct.':'')+' Then press Try again.');
         big('Not confirmed'); retry(true);
       }
       async function camOn(){
@@ -36983,9 +37344,11 @@ var FACEID = (function(){
         try{ await Promise.race([ load(), sleep(30000).then(function(){ throw new Error('slow'); }) ]); }
         catch(e){ if(done) return; camLog(L+'_nocheck', 'the face check did not load — '+(bio?'break ended':'timer started')+' without a face check'); alertAdmin('nocheck', null); fin('nocheck'); return; }
         if(done) return;
-        big('Blink once'); msg('Look at the camera, close your eyes for a moment, then open them. A soft beep means we saw it.', true);
-        var lv=await eyesStep(vid, 10000, stopped); if(done) return;
-        if(lv!=='pass' && fails>=2){   // third try: a head turn counts instead (a photo can't do either)
+        big('Close your eyes for 1 second'); msg('Look at the camera, close your eyes slowly for about one second, then open them. A soft beep means we saw it.', true);
+        var lv;
+        if(S.noLive){ lv='pass'; camLog('eye_stats', where+': blink step skipped — admin exemption (face match still required)'); }   // Dec 13: face_nolive
+        else { lv=await eyesStep(vid, 10000, stopped); if(done) return; }
+        if(lv!=='pass' && fails>=1){   // Dec 13: from the second try a head turn counts instead (was the third) — a photo can't do either
           big('Turn your head to one side, then back'); msg('We could not read your eyes. Turn your head a little to one side, then look back at the camera.', true);
           var tv=await turnStep(vid, 10000, stopped); if(done) return;
           if(tv==='pass'){ lv='pass'; camLog('eye_stats', where+': blink not read, head turn used · '+eyesNote()); }
@@ -37002,12 +37365,13 @@ var FACEID = (function(){
           if(!d.enrolled){ fin('noref'); return; }
           last=d;
           if(d.verdict==='match'){
-            S.lastMatch=Date.now(); S.bad=0; S.unsure=0; S.fast=false; try{ if(W) W.idBad=false; }catch(x){}
+            S.lastMatch=Date.now(); S.bad=0; S.unsure=0; S.fast=false; try{ if(W) W.idBad=false; }catch(x){} failTally(id, 0);
             camLog(L+'_face_ok', 'face matched at '+where+' (score '+d.score+')');
             big(bio?'Welcome back':'It\'s you'); msg(bio?'Your break is over.':'Starting…', true); setTimeout(function(){ fin('ok'); }, 450); return;
           }
           if(d.verdict==='mismatch'){
             fails++; alertAdmin('shift', d.score); camLog(L+'_refused', 'someone else at '+where+' (score '+d.score+') · try '+fails);
+            try{ conductReport('other', 0, 'someone else at '+where+' (match score '+d.score+')', bio?'bio':'start'); }catch(_c){}   // Dec 13: −3
             big('Not '+id); msg('This face does not match '+id+'. Only '+id+' can '+(bio?'end this break':'start this timer')+'.'); retry(true); return;
           }
           await sleep(300);
