@@ -11159,14 +11159,29 @@ var clockTimer = null;
 var DOUBLE_SHIFT_IDS = ['JMB014','JMB010'];
 function isDoubleShift(){ try{ var id=String((window._currentEmpData&&window._currentEmpData.employee_id)||(typeof attEmpId!=='undefined'&&attEmpId)||'').trim().toUpperCase(); return DOUBLE_SHIFT_IDS.indexOf(id)>=0; }catch(e){ return false; } }
 /* Exceptions screen (Oct 13): passes set in Admin → Settings → Exceptions & access join the built-in lists here. */
+/* Dec 13 (Jeth: "a camera pass for a selected VA that I will pick on the admin console … so they don't need to open their cam
+   while they're working"): Admin → Exceptions → Camera pass (Settings vapasses.no_cam). A VA on it works with no camera at all —
+   no face check at Start / Resume or the bio-break return, no camera in the 1–6 AM / 1–6 PM camera hours, no watch-only camera.
+   The list is kept on this laptop too, so it applies straight away after a reload. */
+var NOCAM_IDS=(function(){ try{ var v=JSON.parse(localStorage.getItem('nocam_ids_v1')||'[]'); return (v instanceof Array)?v:[]; }catch(e){ return []; } })(), NOCAM_AT=0;
+function noCamPass(){ try{ var id=String((window._currentEmpData&&window._currentEmpData.employee_id)||(typeof attEmpId!=='undefined'&&attEmpId)||'').trim().toUpperCase(); return !!id && NOCAM_IDS.indexOf(id)>=0; }catch(e){ return false; } }
+function noCamSet(list){ NOCAM_IDS=(list||[]).map(function(x){ return String(x).trim().toUpperCase(); }).filter(Boolean); NOCAM_AT=Date.now(); try{ localStorage.setItem('nocam_ids_v1', JSON.stringify(NOCAM_IDS)); }catch(e){} }
+/* at Start / Resume: a fresh look when the list is over 2 minutes old (at most 4 s, then the list we have) */
+async function noCamFresh(){
+  if(Date.now()-NOCAM_AT<120000) return noCamPass();
+  try{ var d=await Promise.race([ fetch(APPS_SCRIPT_URL+'?action=vapasses_get&_='+Date.now()).then(function(r){ return r.json(); }), new Promise(function(r){ setTimeout(function(){ r(null); }, 4000); }) ]);
+    if(d && d.ok && d.passes) noCamSet(d.passes.no_cam||[]); }catch(e){}
+  return noCamPass();
+}
 function vaPassesLoad(){
   try{ fetch(APPS_SCRIPT_URL+'?action=vapasses_get&_='+Date.now()).then(function(r){ return r.json(); }).then(function(d){
     if(!d || !d.ok || !d.passes) return;
+    if('no_cam' in d.passes) noCamSet(d.passes.no_cam||[]);
     (d.passes.double_shift||[]).forEach(function(x){ x=String(x).toUpperCase(); if(DOUBLE_SHIFT_IDS.indexOf(x)<0) DOUBLE_SHIFT_IDS.push(x); });
     try{ if(typeof TOOLG!=='undefined' && TOOLG.EXEMPT_IDS) (d.passes.tool_exempt||[]).forEach(function(x){ x=String(x).toUpperCase(); if(TOOLG.EXEMPT_IDS.indexOf(x)<0) TOOLG.EXEMPT_IDS.push(x); }); }catch(_t){}
   }).catch(function(){}); }catch(e){}
 }
-setTimeout(vaPassesLoad, 6000); setInterval(vaPassesLoad, 30*60000);
+setTimeout(vaPassesLoad, 6000); setInterval(vaPassesLoad, 5*60000);   // Dec 13: every 5 min (was 30) — a camera pass given mid-shift applies within minutes
 /* Nov 3 (Jeth): "whenever they are on the 6 a.m. shift for their next client, it asks them to time in again … I don't want
    you to do that." For Nicole + Hamto (the double-shift pass) pressing Start / Resume with no open session times them in
    on the spot — no extra Time In step — and the session stays a night-shift one. */
@@ -14002,7 +14017,7 @@ function _trkPost(action, extra) {
   // Confirmed write via GET (Apps Script returns a readable JSON response) with retry,
   // so a Stop/Pause/Start never silently fails and leaves an orphaned/incorrect timer.
   // Runs in the background; anything that still doesn't land goes to the outbox (above).
-  var params = Object.assign({ action: action, employee_id: attEmpId, session: trkSessionId }, extra || {});
+  var params = Object.assign({ action: action, employee_id: attEmpId, session: trkSessionId, pb: PORTAL_BUILD }, extra || {});   // Dec 13 (13-C): the build rides along — the server refuses timer starts from out-of-date pages
   var qs = Object.keys(params).map(function(k){
     var v = params[k]; if (v && typeof v === 'object') v = JSON.stringify(v);
     return encodeURIComponent(k) + '=' + encodeURIComponent(v == null ? '' : v);
@@ -14025,13 +14040,15 @@ function _trkPost(action, extra) {
       /* The server refused a start/resume because of lunch. Never leave a timer ticking on
          screen that the server did not accept — roll it back and let the lunch screen take over. */
       if (d && (d.error === 'LUNCH' || d.error === 'AUTO_LUNCH') && (action === 'tracker_start' || action === 'tracker_resume')) {
-        showToast(d.message || 'You are on lunch — the timer starts again after it.');
+        var _upd = d.code === 'UPDATE_REQUIRED';   // Dec 13 (13-C): this page is older than the server allows → take the timer off and reload
+        showToast(_upd ? 'This portal page is out of date — reloading now. Press Start again after it loads.' : (d.message || 'You are on lunch — the timer starts again after it.'));
         try {
           if (trkRunning && trkRunning.entry_id === params.entry_id) {
             stopDisplayTick(); _clearActiveMarker(); trkSetRunning(null);
             renderTimerButtons(); renderPausedList(); updateButtons(); refreshTimeBar();
           }
         } catch(e){}
+        if (_upd) { try { saveTrkSelection(); } catch(_s) {} setTimeout(function(){ location.reload(); }, 1500); return; }
         try { if (window.AUL) { AUL._synced = 0; AUL.sync(true); } } catch(e){}
       }
     }).catch(function(){
@@ -27369,7 +27386,7 @@ async function wfhSubmit(btn){
    hard-refresh — "I uploaded it twice and nothing changed." Now every open tab checks the
    server every 10 minutes; when a new build is detected it reloads itself — immediately if
    no task timer is running, or the moment the timer stops (never mid-task). */
-var PORTAL_BUILD='2026-12-13-B';
+var PORTAL_BUILD='2026-12-13-C';
 (function(){
   var pending=false;
   setInterval(function(){
@@ -34885,6 +34902,13 @@ var TA=(function(){
    this browser; a VA who was offline during the update sees it on their next sign-in. Add an entry here (newest
    first) with every build that changes something a VA will notice. */
 var PORTAL_NOTES=[
+  { build:'2026-12-13-C', version:'2026.12.13c', date:'December 13, 2026',
+    summary:'Fairer "someone else" check.',
+    items:[
+      'Someone else on your camera only counts when they stay at your laptop for 5 minutes in a row.',
+      'People walking behind you or sitting farther away are not counted.',
+      'If someone else is on your camera, you see a notice first.'
+    ] },
   { build:'2026-12-13-B', version:'2026.12.13b', date:'December 13, 2026',
     summary:'New bio break times, new Conduct points and an easier face check.',
     items:[
@@ -36019,7 +36043,7 @@ var WCAM = (function(){
       MODEL='https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite';
   var GRACE=10000, WARN=20, CAMOFF=30, FRAME_MS=2000, DET_MS=1000;
   /* Dec 13 (Jeth): the WATCH-ONLY camera — a lighter cadence, and the four things it records */
-  var SOFT_DET_MS=5000, SOFT_AWAY_MS=10*60*1000, SOFT_CAMOFF_MS=5*60*1000, SOFT_SLEEP_MS=20000, SOFT_NUDGE_MS=10000, SOFT_DARK=14, SOFT_DAY_MAX=12;   // Nov 7i (Jeth): no face → warning after 10 s, the timer stops at 30 s (was 3 + 10)
+  var SOFT_DET_MS=5000, SOFT_AWAY_MS=10*60*1000, SOFT_CAMOFF_MS=5*60*1000, SOFT_SLEEP_MS=20000, SOFT_NUDGE_MS=10000, SOFT_OTHER_MS=5*60*1000, SOFT_DARK=14, SOFT_DAY_MAX=12;   // Nov 7i (Jeth): no face → warning after 10 s, the timer stops at 30 s (was 3 + 10)
   var SUSTAIN=6*60*1000, FAST=90*1000, NEEDCHK=4*60*1000;   // Nov 5e: off the office network for 6 min before the camera is required
   var S={ emp:'', need:false, why:'', known:false, lastRef:0, st:'off', stream:null, track:null, cap:null, video:null, cv:null, cx:null, small:null,
     det:null, detP:null, detFail:false, detBusy:false, lastDet:0, lastGood:0, face:null, noSince:0, warnKind:'', warnUntil:0,
@@ -36055,7 +36079,8 @@ var WCAM = (function(){
      stop for no face as away — only if the VA was gone 10 minutes or more (counted from the face leaving to the face or a key /
      click coming back). */
   function idleTask(){ try{ var r=trkRunning; return !!(r && /^idle \(internal\)/i.test(String(r.project||'').trim())); }catch(e){ return false; } }
-  function softOn(){ return /^JMB\d{3}$/.test(me()) && authed() && running() && !S.need && !idleTask() && onBreak()!=='break'; }
+  function nocam(){ try{ return typeof noCamPass==='function' && noCamPass(); }catch(e){ return false; } }   // Dec 13: Admin → Exceptions → Camera pass
+  function softOn(){ return /^JMB\d{3}$/.test(me()) && authed() && running() && !S.need && !idleTask() && onBreak()!=='break' && !nocam(); }
   function want(){ return authed() && ((S.need && inShift()) || softOn()); }
 
   /* ── who needs it ── */
@@ -36093,7 +36118,7 @@ var WCAM = (function(){
   function camHoursOn(){ return /^JMB\d{3}$/.test(me()) && !!camHours(); }
   function hr12(h){ return (h%12||12)+':00 '+(h<12?'AM':'PM'); }
   function hoursLbl(){ var w=camHours(); return w ? 'Camera on until '+hr12(w[1])+' — '+(w[0]%12||12)+'–'+(w[1]%12||12)+' '+(w[1]<12?'AM':'PM')+' camera hours' : ''; }
-  function camForced(){ return watchOn() || camHoursOn(); }
+  function camForced(){ return !nocam() && (watchOn() || camHoursOn()); }
   function forcedTxt(){ return watchOn() ? 'Your portal is on camera until '+watchUntil() : hoursLbl(); }
   function forcedShort(){ var w=camHours(); return watchOn() ? 'On camera until '+watchUntil() : (w ? 'Camera hours · until '+hr12(w[1]) : ''); }
   function watchLoad(force){
@@ -36105,7 +36130,7 @@ var WCAM = (function(){
         try{ localStorage.setItem('wcam_watch_'+id, JSON.stringify(S.watch)); }catch(e){} }).catch(function(){}), sleep(6000) ]);
   }
   function watchUntil(){ try{ return new Date(S.watch.until).toLocaleString('en-US', { timeZone:'Asia/Manila', weekday:'short', month:'short', day:'numeric', hour:'numeric', minute:'2-digit' }); }catch(e){ return ''; } }
-  function camPass(){ if(camForced()) return false; if(WCAM_OFF) return true; var u=CAM_PASS[String(me()||'').toUpperCase()]; return !!u && Date.now()<u; }
+  function camPass(){ if(nocam()) return true; if(camForced()) return false; if(WCAM_OFF) return true; var u=CAM_PASS[String(me()||'').toUpperCase()]; return !!u && Date.now()<u; }
   function ssGet(k){ try{ return sessionStorage.getItem(k+me()); }catch(e){ return null; } }
   function ssSet(k, v){ try{ if(v===null) sessionStorage.removeItem(k+me()); else sessionStorage.setItem(k+me(), v); }catch(e){} }
   function explicit(){ if(ssGet('wcam_wfh_')==='1') return true; try{ return localStorage.getItem('wcam_wfhday_'+me())===day(); }catch(e){ return false; } }
@@ -36287,7 +36312,7 @@ var WCAM = (function(){
        but only once the VA is back and was gone 10 minutes or more (awayBack). */
     try{
       if(kind==='eyes') conductReport('sleep', 20, 'eyes closed 20 s, the timer was stopped · '+note, 'hard', day());
-      else if(kind==='id' && S.idWhy==='other') conductReport('other', 0, 'someone else on the camera, the timer was stopped · '+note, 'hard', day());
+      else if(kind==='id' && S.idWhy==='other' && S.idSince && Date.now()-S.idSince>=5*60*1000) conductReport('other', Math.round((Date.now()-S.idSince)/1000), 'someone else on the camera 5 min+ straight, the timer was stopped · '+note, 'hard', day());   // Dec 13: counts from 5 minutes in a row
       else if(kind==='face'){ var from=S.noSince || (Date.now()-secs*1000); try{ localStorage.setItem('wcam_awayp_'+me(), JSON.stringify({ from:from, day:day(), note:String(note||'').slice(0,100) })); }catch(_l){} }
     }catch(_cr){}
     S.noSince=0; paint(); pres(true);
@@ -36425,10 +36450,10 @@ var WCAM = (function(){
   function softReset(){ S.sOff=0; S.sAway=0; S.sNudged=false; S.sEp={}; softBar(false); }
   function softDayKey(){ return 'wcam_soft_'+me()+'_'+day(); }
   function softCount(kind, add){ var o={}; try{ o=JSON.parse(localStorage.getItem(softDayKey())||'{}')||{}; }catch(e){ o={}; } if(add){ o[kind]=(o[kind]||0)+1; try{ localStorage.setItem(softDayKey(), JSON.stringify(o)); }catch(e){} } return o[kind]||0; }
-  var SOFT_TXT={ sleep:['Recorded: asleep on camera', 'Your eyes were closed for over a minute while your timer was running. This takes 2 points off your Conduct score. Each time counts; a day never costs more than 5.'],
+  var SOFT_TXT={ sleep:['Recorded: asleep on camera', 'Your eyes were closed for 20 seconds while your timer was running. This takes 2 points off your Conduct score. Each time counts; a day never costs more than 5.'],
                  away:['Recorded: away from your desk', 'Nobody was at your laptop for 10 minutes while your timer was running, and it was not a break. This takes 3 points off your Conduct score. Each time counts; a day never costs more than 5.'],
                  camoff:['Recorded: camera off', 'Your camera was off or covered for 5 minutes while your timer was running. This takes 1 point off your Conduct score. Each time counts; a day never costs more than 5. Keep it on while you work.'],
-                 other:['Recorded: someone else on your camera', 'The camera saw someone other than you at your laptop while your timer was running. Only you can work on your timer. This takes 3 points off your Conduct score.'] };
+                 other:['Recorded: someone else on your camera', 'Someone other than you stayed at your laptop for 5 minutes in a row while your timer was running. Only you can work on your timer. This takes 3 points off your Conduct score.'] };
   function softViol(kind, ms, note){
     S.sEp=S.sEp||{}; if(S.sEp[kind]) return; S.sEp[kind]=Date.now();          // once per episode
     if(softCount(kind)>=SOFT_DAY_MAX) return; softCount(kind, true);
@@ -36476,8 +36501,15 @@ var WCAM = (function(){
       if(dd>=SOFT_SLEEP_MS) softViol('sleep', dd, 'eyes closed '+Math.round(dd/1000)+' s · '+taskNote());
     } else { if(S.sNudged){ S.sNudged=false; softNoteHide('nudge'); } if(S.sEp) delete S.sEp.sleep; }
     /* someone else on the camera (the Face ID identity check) */
-    if(S.idBad && S.idWhy==='other') softViol('other', 0, 'someone else on the camera · '+taskNote());
-    else if(S.sEp) delete S.sEp.other;
+    /* Dec 13 (Jeth: "only … if the person stayed there … 5 minutes straight"): someone else counts after 5 minutes in a row
+       (any check that sees this VA again starts it over); before that, only a notice on screen */
+    if(S.idBad && S.idWhy==='other'){
+      var osince=S.idSince||now;
+      if(!S.sOtherNote){ S.sOtherNote=true; log('soft_other_seen', 0, 'someone else on the camera — counts at 5 min · '+taskNote());
+        softNote('nudge', 'Someone else is on your camera', 'Only you can work on your timer. If someone else stays at your laptop for 5 minutes in a row, it counts on your Conduct.'); }
+      if(now-osince>=SOFT_OTHER_MS) softViol('other', now-osince, 'someone else on the camera for '+Math.round((now-osince)/60000)+' min straight · '+taskNote());
+    }
+    else { if(S.sEp) delete S.sEp.other; if(S.sOtherNote){ S.sOtherNote=false; softNoteHide('nudge'); } }
   }
 
   /* ── the camera beat (Nov 7f) ──
@@ -36603,6 +36635,7 @@ var WCAM = (function(){
   /* the gate used by startTimer / resumeTask: camera on + a face, when working from home */
   async function allowWork(){
     var id=me(); if(!id || id==='ADMIN') return true;
+    try{ if(typeof noCamFresh==='function' && await noCamFresh()){ if(S.need){ S.need=false; ssSet('wcam_need2_', '0'); log('cam_release', 0, 'camera pass (admin)'); try{ stop('pass'); }catch(_s){} paint(); } return true; } }catch(_p){}   // Dec 13: camera pass
     if(!S.known || Date.now()-S.lastRef>10*60*1000) await Promise.race([ refresh(), sleep(9000) ]);
     if(!S.need) return true;
     if(!S.stream){ var ok=await start(); if(!ok){ gate(S.st==='denied'?'denied':(S.st==='nocam'?'nocam':(S.st==='virtual'?'virtual':'error'))); log('start_blocked', 0, 'camera '+S.st); return false; } }
@@ -36774,6 +36807,9 @@ var FACEID = (function(){
     var h=await load(), r=(await detectR(h, src, WITH_DESC)).r, L=(r && r.face) || [];   // Dec 13: a dark or unsure frame gets a second, brightened look
     L=L.filter(function(x){ return x && x.score>=0.5; }).sort(function(a,b){ return ((b.box&&b.box[2])||0)-((a.box&&a.box[2])||0); });   // the biggest face is the one in front
     S.faces=L.length;
+    /* Dec 13 (Jeth: "working on site … someone else is walking on the background … we should be able to distinguish it"):
+       the two biggest faces, each with its width as a share of the frame, so a face far behind the VA can be told apart */
+    try{ var fw=(src && (src.width||src.videoWidth))||640; S.lastFaces=L.slice(0,2).map(function(x){ return { w:((x.box&&x.box[2])||0)/fw, e:x.embedding?Array.prototype.slice.call(x.embedding):null }; }); }catch(_lf){ S.lastFaces=[]; }
     var f=L[0];
     if(!f || !f.embedding) return null;
     return Array.prototype.slice.call(f.embedding);
@@ -37225,6 +37261,10 @@ var FACEID = (function(){
   async function allowWork(){
     var id=me(); if(!/^JMB\d{3}$/.test(id)) return true;
     if(S.passFor===id && Date.now()-(S.passAt||0)<60000) return true;
+    /* Dec 13: camera pass (Admin → Exceptions) — no face check; logged once an hour so the admin can see it was used */
+    try{ if(typeof noCamFresh==='function' && await noCamFresh()){ S.passFor=id; S.passAt=Date.now(); try{ bioOverLog(id); }catch(_b){}
+      if(Date.now()-(S.cpLog||0)>3600e3){ S.cpLog=Date.now(); camLog('start_campass', 'camera pass — Start/Resume without a face check'); try{ showToast('Camera pass: no face check needed.'); }catch(_t){} }
+      return true; } }catch(_p){}
     var w=null; try{ w=WCAM.state(); }catch(e){} var need=!!(w && w.need);
     function pass(){ S.passFor=id; S.passAt=Date.now(); try{ bioOverLog(id); }catch(_b){} return true; }
     function done(x){ return (x===false || x==='cancel') ? false : pass(); }
@@ -37371,7 +37411,7 @@ var FACEID = (function(){
           }
           if(d.verdict==='mismatch'){
             fails++; alertAdmin('shift', d.score); camLog(L+'_refused', 'someone else at '+where+' (score '+d.score+') · try '+fails);
-            try{ conductReport('other', 0, 'someone else at '+where+' (match score '+d.score+')', bio?'bio':'start'); }catch(_c){}   // Dec 13: −3
+            /* Dec 13 (Jeth): someone else only counts after 5 minutes in a row — a refused Start is logged and the admin is told, no points */
             big('Not '+id); msg('This face does not match '+id+'. Only '+id+' can '+(bio?'end this break':'start this timer')+'.'); retry(true); return;
           }
           await sleep(300);
@@ -37385,6 +37425,7 @@ var FACEID = (function(){
   /* the bio-break return ("I'm back"): the same gate. 'ok' | 'nocam' | 'nocheck' end the break (the last two logged); false doesn't */
   function bioBack(o){
     var id=me(); if(!/^JMB\d{3}$/.test(id)) return Promise.resolve('ok');
+    try{ if(typeof noCamPass==='function' && noCamPass()){ camLog('bio_back_campass', 'camera pass — break ended without a face check'); return Promise.resolve('ok'); } }catch(_p){}   // Dec 13: camera pass
     return faceGate(id, { kind:'bio', title:(o && o.title) || 'I\'m back', sub:(o && o.sub) || 'Look at the camera and blink once to end your break. Only you can end it — moving the mouse does not count.' })
       .then(function(r){ if(r==='noref'){ camLog('bio_back_noref', 'no approved face to compare with — break ended without a match'); return 'nocheck'; } return r; });
   }
@@ -37445,6 +37486,13 @@ var FACEID = (function(){
     var run=false; try{ run=!!trkRunning; }catch(e){}
     return { W:W, run:run, ok:run && (W.need || W.soft) && W.st==='live' && W.video && W.video.videoWidth>0 && W.face===true };   // Dec 13: + the watch-only camera
   }
+  /* Dec 13: a face this small is background — under 60% of this VA's usual face width at the laptop (learned from their own
+     matches), or under 13% of the frame width before that is known */
+  function bgFace(w){
+    if(!(w>0)) return false;
+    var L=(S.myW||[]).slice().sort(function(a,b){ return a-b; }), ref=L.length>=3 ? L[Math.floor(L.length/2)] : 0;
+    return ref ? w < 0.6*ref : w < 0.13;
+  }
   async function shiftTick(){
     if(S.busy) return;
     var id=me(); if(!/^JMB\d{3}$/.test(id)) return;
@@ -37457,14 +37505,24 @@ var FACEID = (function(){
     try{
       var st=await status();
       if(st==='approved' || S.head){
-        var c=frame(W.video), e=await embed(c);
-        if(S.faces>1 && now-(S.second||0)>10*60*1000){ S.second=now; camLog('second_face', 'two faces on the camera while '+id+' works'); alertAdmin('second', null); }
+        var c=frame(W.video), e=await embed(c), F1=(S.lastFaces||[]).slice();
+        if(F1.length>1 && !bgFace(F1[1].w) && now-(S.second||0)>10*60*1000){ S.second=now; camLog('second_face', 'two faces at the laptop while '+id+' works'); alertAdmin('second', null); }   // Dec 13: a face far in the background is not a second face
         if(e){ var c2=frame(W.video), e2=await embed(c2); if(e2) e=avg([e, e2]); }   // two frames: one bad frame can't decide
         if(e){
           var d=await rpc('face_verify', { p_emp:id, p_emb:e.map(r4), p_kind:'shift', p_snap:snap(c) });
           if(d && d.ok && d.enrolled){
-            if(d.verdict==='mismatch'){ S.bad++; S.fast=true; if(S.bad>=BAD_N && !W.idBad){ W.idWhy='other'; W.idBad=true; alertAdmin(W.need?'shift':'other', d.score); } }
-            else if(d.verdict==='match'){ S.bad=0; S.unsure=0; S.fast=false; S.lastMatch=now; if(W.idBad && W.idWhy!=='live') W.idBad=false; }   // a missed quick check is only cleared by doing it
+            if(d.verdict==='mismatch'){
+              /* Dec 13 (Jeth): on site, seatmates and people walking behind are on the camera too. A face much smaller than this VA's
+                 own face at the laptop is background — not counted. Two faces: if the other one is this VA, they are at their laptop. */
+              var big=F1[0], sec=F1[1], meToo=false;
+              if(big && bgFace(big.w)){ if(now-(S.bgLog||0)>10*60*1000){ S.bgLog=now; camLog('background_face', 'a face in the background, not counted · '+Math.round(big.w*100)+'% of the frame'); } }
+              else {
+                if(sec && sec.e && !bgFace(sec.w)){ try{ var d2=await rpc('face_verify', { p_emp:id, p_emb:sec.e.map(r4), p_kind:'shift' }); meToo=!!(d2 && d2.ok && d2.verdict==='match'); }catch(_d2){} }
+                if(meToo){ S.bad=0; S.badSince=0; S.unsure=0; S.fast=false; S.lastMatch=now; if(W.idBad && W.idWhy!=='live') W.idBad=false; }
+                else { if(!S.bad) S.badSince=now; S.bad++; S.fast=true; if(S.bad>=BAD_N && !W.idBad){ W.idWhy='other'; W.idBad=true; W.idSince=S.badSince||now; alertAdmin(W.need?'shift':'other', d.score); } }
+              }
+            }
+            else if(d.verdict==='match'){ S.bad=0; S.badSince=0; S.unsure=0; S.fast=false; S.lastMatch=now; if(F1[0] && F1[0].w>0){ S.myW=(S.myW||[]).concat([F1[0].w]).slice(-15); } if(W.idBad && W.idWhy!=='live') W.idBad=false; }   // a missed quick check is only cleared by doing it
             else { S.unsure++; S.fast=true; if(S.unsure===10) camLog('face_unsure', 'not sure it is '+id+' for 10 checks in a row (score '+d.score+')');
                    if(W.need && S.unsure>=DOUBT_N && now-S.lastMatch>=DOUBT_MS && !W.idBad){ W.idWhy='unsure'; W.idBad=true; alertAdmin('shift', d.score); } }   // Dec 13: doubt alone is never a watch-only violation
           }
