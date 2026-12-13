@@ -5332,11 +5332,11 @@ try{ if (sessionStorage.getItem('emp_data')) document.body.classList.add('app-au
           <div class="bio-h">Time to step away</div>
           <div class="bio-s" id="bio-alert-sub">You have <b>5 minutes</b> — stretch, hydrate, reset.</div>
           <div class="bio-tip" id="bio-tip">💧 Drink a full glass of water</div>
-          <div class="bio-act"><button class="bio-go" onclick="dismissBioAlert()">Got it — I’m going</button><button class="bio-mute" id="bio-mute" onclick="bioMuteToday()">Mute sound today</button></div>
+          <div class="bio-act"><button class="bio-go" id="bio-back" onclick="bioBack()" style="display:none">I’m back</button><button class="bio-go" onclick="dismissBioAlert()">Got it — I’m going</button><button class="bio-mute" id="bio-mute" onclick="bioMuteToday()">Mute sound today</button></div>
         </div>
       </div>
     </div>
-    <div id="bio-pill" class="bio-pill" onclick="bioReopen()" title="Show the bio-break card"><span class="mini"></span><span id="bio-pill-t">Break · 5:00 left</span><span class="sub" id="bio-pill-s"></span></div>
+    <div id="bio-pill" class="bio-pill" onclick="bioPillClick()" title="Bio break — tap here when you are back"><span class="mini"></span><span id="bio-pill-t">Break · 5:00 left</span><span class="sub" id="bio-pill-s"></span></div>
 
     <!-- WORK LOG WARNING -->
     <div id="worklog-warn" class="wl-warn-overlay">
@@ -10591,6 +10591,7 @@ function setScCoverage(sc, liveAtt, liveDem) {
                 assessment:'Assessment', team_sales:'Individual Sales', demerit:'Demerit',
                 innovation:'Innovation', results:'Results', activity:'Activity' };
   Object.keys(SC_WEIGHTS).forEach(function(k){
+    if (k === 'activity' || !(SC_WEIGHTS[k] > 0)) return;   // Dec 13: Activity is off the scorecard — never listed to the VA
     if (has(vals[k])) covered += SC_WEIGHTS[k];
     else missing.push(LABEL[k]);
   });
@@ -20278,7 +20279,7 @@ function _bioPillPaint(left, guarded) {
   el.classList.add('show');
   el.classList.toggle('warn', !!guarded && left <= 60);
   var t = document.getElementById('bio-pill-t'); if (t) t.textContent = 'Break · ' + _bioFmtLeft(left) + ' left';
-  var s = document.getElementById('bio-pill-s'); if (s) s.textContent = guarded ? '· move your mouse when you’re back' : '';
+  var s = document.getElementById('bio-pill-s'); if (s) s.textContent = guarded ? '· tap here when you’re back' : '';
 }
 function _bioPillHide() { var el = document.getElementById('bio-pill'); if (el) el.classList.remove('show'); }
 function _bioMuteLabel() { var b = document.getElementById('bio-mute'); if (b) b.textContent = bioMutedToday() ? 'Unmute sound' : 'Mute sound today'; }
@@ -20326,7 +20327,7 @@ function fireBioBreak(label) {
   _bioM = { start: Date.now(), end: Date.now() + 5 * 60 * 1000, label: label };
   var k = document.getElementById('bio-k'); if (k) k.textContent = 'Bio break · ' + label;
   var sub = document.getElementById('bio-alert-sub');
-  if (sub) sub.innerHTML = guarded ? 'You have <b>5 minutes</b> — your timer keeps running. Move your mouse when you’re back.'
+  if (sub) sub.innerHTML = guarded ? 'You have <b>5 minutes</b> — your timer keeps running. When you’re back, press <b>I’m back</b> and look at the camera. Moving the mouse does not count. Not taking the break? Press I’m back now.'
                                    : 'You have <b>5 minutes</b> — stretch, hydrate, reset.';
   var ti = 0, br = 0, tip = document.getElementById('bio-tip'), brl = document.getElementById('bio-br');
   if (tip) { tip.textContent = BIO_TIPS[0]; tip.style.opacity = 1; }
@@ -20348,75 +20349,165 @@ function fireBioBreak(label) {
   } catch(_) {}
 }
 
+var _bioArmKey = '';
 function checkBioBreak() {
-  if (!bioEnabled()) return;
   var dash = document.getElementById('dashboard-screen');
   if (!dash || dash.style.display === 'none' || dash.style.display === '') return; // only when logged in
-  var p = _phtNow();
+  var p = _phtNow(), nowMin = p.h * 60 + p.m;
   for (var i = 0; i < BIO_TIMES.length; i++) {
-    if (p.h === BIO_TIMES[i][0] && p.m === BIO_TIMES[i][1]) {
+    var d = nowMin - (BIO_TIMES[i][0] * 60 + BIO_TIMES[i][1]); if (d < 0) d += 1440;
+    if (d >= 0 && d < 2) {   // Dec 13: the first 2 minutes count (a busy or background tab can miss the exact minute)
       var key = p.dateKey + ' ' + BIO_TIMES[i][0] + ':' + BIO_TIMES[i][1];
-      if (localStorage.getItem('biobreak_last') !== key) {
+      if (bioEnabled() && localStorage.getItem('biobreak_last') !== key) {
         localStorage.setItem('biobreak_last', key);
-        if (bioEnabled()) fireBioBreak(_bioFmt(BIO_TIMES[i][0], BIO_TIMES[i][1]));
-        try { _bioArm(); } catch(e) {}   // the 5-minute rule applies whether or not the chime is on
+        fireBioBreak(_bioFmt(BIO_TIMES[i][0], BIO_TIMES[i][1]));
       }
+      /* Dec 13: the 5-minute rule applies whether or not the chime is on, in the tab that runs the timer (the chime's
+         "already shown" key belongs to whichever tab showed it first). It starts at the scheduled minute. */
+      if (_bioArmKey !== key) { _bioArmKey = key; try { _bioArm(Math.floor(Date.now() / 60000) * 60000 - d * 60000); } catch(e) {} }
       break;
     }
   }
 }
 
 // ── BIO-BREAK OVERSTAY GUARD ──
-// The break is 5 minutes. When one fires while a productive task timer is running, a visible
-// 5:00 countdown starts. If the VA shows NO real keyboard/mouse activity by the time it hits
-// zero — they left and never came back — the timer stops itself and a 0.30 demerit is logged
-// automatically: the same "Break outside schedule / over 5 minutes" rule leads issue by hand.
-// Coming back (any real input, or system-wide activity via the idle detector) disarms it.
-window._bioLastReal = window._bioLastReal || 0;
+// Dec 13 (Jeth: "Instead of 5 minutes they are doing 10 to 15 minutes … they are able to run the time by their seatmate
+// moving their mouse"): the break is 5 minutes and it ends ONLY with the VA's own face — "I'm back" opens the face gate
+// (blink + match, FACEID.bioBack). Mouse or keyboard input never ends or extends it any more. Not back (face) by 5:00 →
+// the timer stops by itself and nothing after the 5-minute mark is paid (the stop is backdated to it), with the same
+// 0.30 auto demerit as before. While the face check is open at 5:00 it gets up to 60 s to finish. When the VA starts
+// again, the portal logs how long they were away (bio_over) and tells the admin when it was 5+ minutes over.
 var _bioWatch = null, _bioTick = null;
-function _bioArm() {
+function _bioEmp() { return String((window._currentEmpData && window._currentEmpData.employee_id) || '').toUpperCase(); }
+function _bioArm(startMs) {
   if (!trkRunning || !trkOwns) return;                                        // no live timer → nothing to guard
   if (typeof isIdleProject === 'function' && trkRunning && isIdleProject(trkRunning.project)) return;  // lunch / no-task exempt
-  _bioWatch = { start: Date.now(), end: Date.now() + 5 * 60 * 1000, done: false };
+  var st = Number(startMs) || Date.now();
+  _bioWatch = { start: st, end: st + 5 * 60 * 1000, done: false, entry: trkRunning.entry_id, checking: 0 };
   if (!_bioTick) _bioTick = setInterval(_bioGuardTick, 1000);
-  _bioCdPaint(300);
+  _bioBackBtn(true);
+  _bioCdPaint(Math.max(0, Math.ceil((_bioWatch.end - Date.now()) / 1000)));
 }
+function _bioBackBtn(on) { var b = document.getElementById('bio-back'); if (b) b.style.display = on ? '' : 'none'; }
 function _bioGuardTick() {
   if (!_bioWatch || _bioWatch.done) return;
   if (!trkRunning || !trkOwns) { _bioDisarm(); return; }                      // timer already ended some other way
-  // Activity anywhere on the machine (permission granted) counts as being back.
-  if (trkIdleDetector && trkIdleDetector.userState === 'active' && trkIdleDetector.screenState === 'unlocked') window._bioLastReal = Date.now();
   var left = Math.max(0, Math.ceil((_bioWatch.end - Date.now()) / 1000));
   _bioCdPaint(left);
+  /* Dec 13 (Jeth: "after 5 minutes, they will require to scan their face again … for the timer to not stop"): at 4:30 a chime and
+     the face scan open by themselves — leaving the camera frame during the break never stops anything; passing the scan ends the
+     break with the timer still running. */
+  if (left > 0 && left <= 30 && !_bioWatch.auto && !_bioWatch.checking) {
+    _bioWatch.auto = true;
+    try { if (window.FACEID && FACEID.chime) FACEID.chime(); } catch(e) {}
+    try { bioBack(); } catch(e) {}
+  }
   if (left > 0) return;
-  // Zero. "Still away" = no real activity in the final 4 minutes of the window (the 1-minute
-  // tolerance absorbs the idle detector's 60s lag and the walk-away moment itself).
-  var away = (Date.now() - (window._bioLastReal || 0)) >= 4 * 60 * 1000;
-  if (away) _bioEnforce(); else _bioDisarm();
+  if (_bioWatch.checking && Date.now() - _bioWatch.checking < 60000) return;  // the face check is open: let it finish
+  _bioEnforce();
 }
-function _bioDisarm() { if (_bioWatch) _bioWatch.done = true; _bioCdHide(); }
+function _bioDisarm() { if (_bioWatch) _bioWatch.done = true; _bioCdHide(); _bioBackBtn(false); }
+async function bioBack() {
+  var w = _bioWatch;
+  if (!w || w.done) {
+    dismissBioAlert();
+    if (w && w.over) { try { bioOverScan(); } catch(e) {} }   // Dec 13: back after the stop → one scan, the same task starts again
+    return;
+  }
+  if (w.checking) return;
+  w.checking = Date.now();
+  var r = 'ok';
+  try { r = (window.FACEID && FACEID.bioBack) ? await FACEID.bioBack() : 'ok'; } catch(e) { r = 'nocheck'; }
+  w.checking = 0;
+  if (w !== _bioWatch) return;
+  if (r === false) { try { showToast('Not confirmed — your break goes on. Press I’m back when you are in front of the camera.'); } catch(e) {} return; }
+  if (w.done) { if (w.over) { try { await _bioResume(w.info || ((_bioOverRec() || {}).info), r, 'the face scan finished after the 5-minute stop —'); } catch(e) {} } return; }
+  w.done = true; w.backAt = Date.now();
+  _bioCdHide(); _bioBackBtn(false); dismissBioAlert();
+  try { if (window.FACEID && FACEID.log) FACEID.log(r === 'ok' ? 'bio_back' : 'bio_back_' + r, 'back after ' + Math.max(0, Math.round((w.backAt - w.start) / 1000)) + ' s' + (r === 'ok' ? '' : ' — without a face match (' + r + ')')); } catch(e) {}
+  try { showToast('Welcome back — your break is over.'); } catch(e) {}
+}
+function bioPillClick() { if (_bioWatch && !_bioWatch.done) bioBack(); else bioReopen(); }
 function _bioEnforce() {
+  var w = _bioWatch;
   try { if (typeof celebPassOn === 'function' && celebPassOn()) { _bioDisarm(); return; } } catch(_cp) {}
-  _bioWatch.done = true; _bioCdHide();
-  try { stopTimer(); } catch(e) {}
-  var emp = (window._currentEmpData && window._currentEmpData.employee_id) || (trkRunning && trkRunning.employee_id) || '';
+  w.info = trkRunning ? { project: trkRunning.project, category: trkRunning.category, task: trkRunning.task, description: trkRunning.description } : null;   // Dec 13: the task to start again
+  w.done = true; w.over = true; _bioCdHide(); _bioBackBtn(false);
+  var emp = _bioEmp() || ((trkRunning && trkRunning.employee_id) || '');
   var nm  = (window._currentEmpData && window._currentEmpData.full_name) || emp;
+  /* stop, paying only up to the 5-minute mark */
+  try {
+    var at = w.end, eid = trkRunning && trkRunning.entry_id;
+    if (eid && Date.now() - at > 5000 && typeof presenceStopTimer === 'function') {
+      try { IDLE_AUTO.put(eid, Math.max(Number(trkRunning.segStart) || at, at)); } catch(_p) {}
+      presenceStopTimer(at, 'bio');
+    } else stopTimer();
+  } catch(e) { try { stopTimer(); } catch(_e) {} }
   if (!emp) return;
-  var key = 'bio-' + emp + '-' + Math.floor(_bioWatch.start / 1000);
+  try { localStorage.setItem('bio_over_' + emp, JSON.stringify({ start: w.start, end: w.end, stop: Date.now(), info: w.info || null })); } catch(e) {}
+  try { if (!document.getElementById('fid-modal')) bioOverShow(); } catch(e) {}
+  try { if (window.FACEID && FACEID.log) FACEID.log('bio_over_stop', 'not back (face) by the 5-minute mark — timer stopped, paid up to ' + new Date(w.end).toLocaleTimeString('en-US', { timeZone: 'Asia/Manila', hour: 'numeric', minute: '2-digit' })); } catch(e) {}
+  var key = 'bio-' + emp + '-' + Math.floor(w.start / 1000);
   if (localStorage.getItem('bio_dem_last') === key) return;                  // never double-log one break
   try { localStorage.setItem('bio_dem_last', key); } catch(e) {}
   try {
     fetch(APPS_SCRIPT_URL + '?action=log_demerit&employee_id=' + encodeURIComponent(emp)
       + '&full_name=' + encodeURIComponent(nm)
       + '&category=' + encodeURIComponent('☕ Break')
-      + '&infraction=' + encodeURIComponent('Bio break over 5 minutes — no activity when the countdown ended (auto)')
+      + '&infraction=' + encodeURIComponent('Bio break over 5 minutes — not back (face check) when the countdown ended (auto)')
       + '&points=0.30&by=' + encodeURIComponent('Auto — bio-break guard')
       + '&source=auto_bio&key=' + encodeURIComponent(key) + '&_=' + Date.now());
   } catch(e) {}
   try { bumpDemeritDisplay(0.30); } catch(e) {}
-  try { showIdleStopped(); } catch(e) {}
-  try { if (typeof showToast === 'function') showToast('Bio break ran past 5 minutes — timer stopped · 0.30 demerit logged.'); } catch(e) {}
+  try { if (typeof showToast === 'function') showToast('Bio break ran past 5 minutes — timer stopped at the 5-minute mark · 0.30 demerit logged.'); } catch(e) {}
 }
+/* ── Dec 13: "Bio break is over — scan your face to continue". The stop at 5:00 stays (nothing after it is paid); when the VA is
+   back, one face scan (own face + blink) starts the SAME task again by itself — no picking the task, no second face check. ── */
+var _bioOverSnooze = 0, _bioOverBusy = false;
+function _bioEsc(x) { return String(x == null ? '' : x).replace(/[&<>"]/g, function(c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+function _bioOverRec() {
+  var emp = _bioEmp(); if (!emp) return null;
+  try { var o = JSON.parse(localStorage.getItem('bio_over_' + emp) || 'null'); if (o && o.start && Date.now() - o.start < 3 * 3600e3) return o; } catch(e) {}
+  return null;
+}
+function bioOverShow() {
+  if (document.getElementById('bio-over')) return;
+  var o = _bioOverRec(); if (!o) return;
+  var t = o.info && (o.info.task || o.info.category || o.info.project);
+  var c = document.createElement('div'); c.id = 'bio-over';
+  c.innerHTML = '<div class="bo-box" role="dialog" aria-modal="true"><b>Bio break is over — scan your face to continue</b>' +
+    '<p>Your timer stopped at the 5-minute mark' + (t ? ' (' + _bioEsc(t) + ')' : '') + '. Scan your face and the same task starts again by itself.</p>' +
+    '<div class="bo-b"><button type="button" class="bo-sec" onclick="bioOverHide(true)">Not now</button><button type="button" class="bo-pri" onclick="bioOverScan()">Scan my face</button></div></div>';
+  document.body.appendChild(c);
+}
+function bioOverHide(later) { var c = document.getElementById('bio-over'); if (c) c.remove(); if (later) _bioOverSnooze = Date.now(); }
+async function _bioResume(info, r, how) {
+  var emp = _bioEmp();
+  try { if (window.FACEID && FACEID._S) { FACEID._S.passFor = emp; FACEID._S.passAt = Date.now(); } } catch(e) {}   // this scan is the Start face check
+  try { if (window.FACEID && FACEID.bioOverLog) FACEID.bioOverLog(emp); } catch(e) {}                              // minutes over → camera log (+ admin at 5+)
+  try { if (window.FACEID && FACEID.log) FACEID.log('bio_resume', (how || '') + ' face ' + (r === 'ok' ? 'matched' : 'check ' + r) + (info && info.project ? ', the same task started again' : ', no task to start')); } catch(e) {}
+  bioOverHide();
+  if (trkRunning) return;
+  if (!info || !info.project) { try { showToast('Welcome back — pick your task and press Start.'); } catch(e) {} return; }
+  try { trkRestoreFields(info); } catch(e) {}
+  try { await startTimer(); } catch(e) {}
+}
+async function bioOverScan() {
+  if (_bioOverBusy) return; _bioOverBusy = true;
+  var o = _bioOverRec(), info = o && o.info;
+  bioOverHide();
+  var r = false;
+  try { r = (window.FACEID && FACEID.bioBack) ? await FACEID.bioBack({ title: 'Scan your face to continue', sub: 'Look at the camera and blink once. Your task starts again as soon as it is you.' }) : 'ok'; } catch(e) { r = 'nocheck'; }
+  _bioOverBusy = false;
+  if (r === false) { try { showToast('Not confirmed — scan your face when you are in front of the camera.'); } catch(e) {} setTimeout(function() { try { bioOverShow(); } catch(e) {} }, 1500); return; }
+  await _bioResume(info, r, 'back after the 5-minute stop —');
+}
+setInterval(function() {
+  try {
+    if (trkRunning) { var c = document.getElementById('bio-over'); if (c) c.remove(); return; }
+    if (!_bioOverBusy && Date.now() - _bioOverSnooze > 5 * 60000 && !document.getElementById('fid-modal') && _bioOverRec()) bioOverShow();
+  } catch(e) {}
+}, 4000);
 function _bioCdPaint(left) { _bioPillPaint(left, true); }
 function _bioCdHide() { _bioPillHide(); }
 setInterval(checkBioBreak, 15000);
@@ -26968,7 +27059,7 @@ async function wfhSubmit(btn){
    hard-refresh — "I uploaded it twice and nothing changed." Now every open tab checks the
    server every 10 minutes; when a new build is detected it reloads itself — immediately if
    no task timer is running, or the moment the timer stops (never mid-task). */
-var PORTAL_BUILD='2026-12-12-D';
+var PORTAL_BUILD='2026-12-13-A';
 (function(){
   var pending=false;
   setInterval(function(){
@@ -31563,6 +31654,9 @@ var ACTMINE = {
     return h;
   },
   load: function(force){
+    /* Dec 13 (Jeth: "the activity graph, I told you to remove that permanently"): the VA strip is gone. The background capture
+       stays for the admin's evidence (huddle, appeals) — VAs never see it. */
+    var h0 = document.getElementById('actg-mine'); if (h0) { h0.innerHTML = ''; h0.style.display = 'none'; } return;
     var h = this.host(); if (!h || !h.offsetParent) return;
     if (!force && this.data && Date.now()-this.at < 4*60000){ this.render(); return; }
     var id = (typeof attEmpId!=='undefined' && attEmpId) || ''; if (!id) return;
@@ -34481,6 +34575,20 @@ var TA=(function(){
    this browser; a VA who was offline during the update sees it on their next sign-in. Add an entry here (newest
    first) with every build that changes something a VA will notice. */
 var PORTAL_NOTES=[
+  { build:'2026-12-13-A', version:'2026.12.13', date:'December 13, 2026',
+    summary:'Your face starts your timer.',
+    items:[ 'Every Start and Resume now asks for a quick face check: look at the camera and blink once. Only you can start your timer.',
+      'From 1 to 6 AM and from 1 to 6 PM, your camera stays on while your timer runs, at the office too. If you fall asleep or leave your seat, the timer stops.',
+      'A bio break is 5 minutes. To end it, press I am back and look at the camera. Moving the mouse does not end it.',
+      'If you are not back by 5 minutes, the timer stops and the time after 5 minutes is not paid.',
+      'At 4 minutes 30 seconds the face check opens by itself. Leaving the camera during the break is fine. Scan your face and your timer keeps going.',
+      'Back after the timer stopped? Scan your face and the same task starts again by itself.',
+      'New 3D face scan: about 40 seconds, once. Look straight, turn left and right, chin up and down, lean in, then close your eyes for 2 seconds. Face checks get more accurate, even with glasses or in a darker room. Needed from December 17.',
+      'Your activity graph is gone from the portal. It is not part of your scorecard.',
+      'Your camera is now on whenever your timer runs. Outside 1 to 6 AM and 1 to 6 PM it does not stop your timer.',
+      'But sleeping, leaving your seat for 10 minutes or more outside a break, or turning the camera off for 5 minutes is recorded and lowers your Conduct score. Someone else at your laptop is recorded too.',
+      'Each of these counts once a day. You get a short notice when one is recorded, and you can see it in your Demerits.',
+      'No timer running, or on a break or lunch: the camera is off and nothing is checked.' ] },
   { build:'2026-12-12-D', version:'2026.12.12d', date:'December 12, 2026',
     summary:'Ora, the chat assistant, is gone.',
     items:[ 'The Ora button and the Ora chat are removed from the portal.', 'Nothing else changes. For help with the portal or a tool, message Jeth.', 'Hours your admin adds for you now show in your work log as "Hours adjustment by admin". They are paid like your other hours.' ] },
@@ -35525,6 +35633,19 @@ html body.app-authed #wcam-tile.on{ display:block; position:absolute; left:14px;
 #wcam-tile .wc-off .wc-o2{ margin-top:2px; color:#cbd5e1; font:700 10.5px/1.3 Inter,system-ui,sans-serif; text-decoration:underline; cursor:pointer; }
 #wcam-tile[data-v="0"] .wc-top .wc-o{ display:none; }
 #wcam-tile.watch [data-o]{ display:none !important; }
+#wcam-tile.soft [data-o]{ display:none !important; }   /* Dec 13: watch-only camera — the office check is not part of it */
+#wcam-soft-bar{ position:fixed; left:50%; top:12px; transform:translateX(-50%); z-index:100040; display:none; align-items:center; gap:12px; max-width:min(680px,calc(100vw - 24px));
+  background:#0f172a; color:#fff; border-radius:14px; padding:10px 12px 10px 16px; box-shadow:0 18px 40px -18px rgba(0,0,0,.6); font:600 13px/1.45 Inter,system-ui,sans-serif; }
+#wcam-soft-bar.on{ display:flex; }
+#wcam-soft-bar b{ color:#fca5a5; }
+#wcam-soft-bar button{ flex:none; border:none; border-radius:10px; padding:8px 12px; background:#ff6b1a; color:#fff; font:700 12.5px/1 inherit; font-family:inherit; cursor:pointer; }
+#wcam-soft-note{ position:fixed; right:16px; bottom:16px; z-index:100045; width:min(360px,calc(100vw - 32px)); background:#fff; color:#0f172a; border-radius:16px; padding:14px 16px 12px;
+  box-shadow:0 24px 60px -24px rgba(0,0,0,.55); border:1px solid rgba(15,23,42,.08); font:500 13px/1.5 Inter,system-ui,sans-serif; display:none; }
+#wcam-soft-note.on{ display:block; }
+#wcam-soft-note .t{ font-weight:800; font-size:14px; margin:0 0 4px; }
+#wcam-soft-note.rec .t{ color:#b91c1c; } #wcam-soft-note.nudge .t{ color:#c2410c; }
+#wcam-soft-note .b{ display:flex; justify-content:flex-end; margin-top:8px; }
+#wcam-soft-note button{ border:none; border-radius:10px; padding:8px 14px; background:#f1f5f9; color:#0f172a; font:700 12.5px/1 inherit; font-family:inherit; cursor:pointer; }
 #wcam-tile .wc-off{ position:absolute; inset:0; display:none; flex-direction:column; align-items:center; justify-content:center; gap:5px; text-align:center; padding:12px;
   color:#e9e6f5; font:600 11.5px/1.4 Inter,system-ui,sans-serif; background:radial-gradient(120% 90% at 50% 0%, rgba(255,107,26,.22), #0d0c13 70%); }
 #wcam-tile .wc-off b{ font-size:13px; color:#fff; }
@@ -35571,7 +35692,9 @@ html body.app-authed #wcam-tile.on.wc-float{ position:fixed; right:auto; width:1
 var WCAM = (function(){
   var V='0.10.14', CDN='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@'+V,
       MODEL='https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite';
-  var GRACE=10000, WARN=20, CAMOFF=30, FRAME_MS=2000, DET_MS=1000;   // Nov 7i (Jeth): no face → warning after 10 s, the timer stops at 30 s (was 3 + 10)
+  var GRACE=10000, WARN=20, CAMOFF=30, FRAME_MS=2000, DET_MS=1000;
+  /* Dec 13 (Jeth): the WATCH-ONLY camera — a lighter cadence, and the four things it records */
+  var SOFT_DET_MS=5000, SOFT_AWAY_MS=10*60*1000, SOFT_CAMOFF_MS=5*60*1000, SOFT_SLEEP_MS=60000, SOFT_NUDGE_MS=20000, SOFT_DARK=14, SOFT_DAY_MAX=12;   // Nov 7i (Jeth): no face → warning after 10 s, the timer stops at 30 s (was 3 + 10)
   var SUSTAIN=6*60*1000, FAST=90*1000, NEEDCHK=4*60*1000;   // Nov 5e: off the office network for 6 min before the camera is required
   var S={ emp:'', need:false, why:'', known:false, lastRef:0, st:'off', stream:null, track:null, cap:null, video:null, cv:null, cx:null, small:null,
     det:null, detP:null, detFail:false, detBusy:false, lastDet:0, lastGood:0, face:null, noSince:0, warnKind:'', warnUntil:0,
@@ -35593,7 +35716,18 @@ var WCAM = (function(){
   function toast(m){ try{ showToast(m); }catch(e){} }
   function esc(s){ return String(s==null?'':s).replace(/[&<>"]/g,function(c){ return { '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' }[c]; }); }
   function sleep(ms){ return new Promise(function(r){ setTimeout(r, ms); }); }
-  function want(){ return S.need && authed() && inShift(); }
+  /* Dec 13 (Jeth: "we will still open their camera during 7:30 p.m. to 12, but this camera will not stop their time tracker … it will only
+     watch the VA if they are trying to sleep or … not in their seat for a long time … that violation will be included on our scorecard
+     under the conduct" · "if they don't run timer, it doesn't need to judge the VA or watch the VA"): THE WATCH-ONLY CAMERA.
+     Outside the camera hours (and off the watch list) the camera is on whenever a WORK timer runs — never on breaks, lunch or Idle,
+     never with no timer. It never blocks Start / Resume and never stops the timer. It records, once per episode:
+       sleep  — eyes closed 60 s in a row (a nudge at 20 s), away — no face for 10 min (not a break),
+       camoff — camera off, blocked or covered for 5 min, other — someone else's face (the identity check).
+     Each goes to the camera log and to the main backend (cam_viol, session-checked), which files ONE Conduct demerit per type per
+     day. The VA sees a short notice; a blocked camera shows a banner until it is back on. */
+  function idleTask(){ try{ var r=trkRunning; return !!(r && /^idle \(internal\)/i.test(String(r.project||'').trim())); }catch(e){ return false; } }
+  function softOn(){ return /^JMB\d{3}$/.test(me()) && authed() && running() && !S.need && !idleTask() && onBreak()!=='break'; }
+  function want(){ return authed() && ((S.need && inShift()) || softOn()); }
 
   /* ── who needs it ── */
   /* Nov 5e: VAs AT THE OFFICE were asked for the camera. One "not the office" answer used to switch it on (and it stuck for
@@ -35614,7 +35748,25 @@ var WCAM = (function(){
   /* Dec 12 (Jeth): "Every violators will get their portal on cam" — the CAMERA WATCH LIST (Supabase cam_watch, read with
      rpc cam_watch_me). A VA on it works with every work-from-home camera rule ON, at the office too, until the date set:
      camera on to Start / Resume, no face → warning → the timer stops, eyes closed (anti-sleep) → warning → the timer stops. */
-  function camForced(){ var w=S.watch; if(w===undefined){ try{ w=S.watch=JSON.parse(localStorage.getItem('wcam_watch_'+me())||'null'); }catch(e){ w=S.watch=null; } } return !!(w && w.until && Date.now()<w.until); }
+  function watchOn(){ var w=S.watch; if(w===undefined){ try{ w=S.watch=JSON.parse(localStorage.getItem('wcam_watch_'+me())||'null'); }catch(e){ w=S.watch=null; } } return !!(w && w.until && Date.now()<w.until); }
+  /* Dec 13 (Jeth: "open the camera at 1 a.m. until 6 a.m. … for the morning shift around 1 p.m. until 6 p.m. So they can't do
+     … sleeping during the shift while the timer is on"): CAMERA HOURS. 1:00–6:00 AM and 1:00–6:00 PM (PHT), every VA who is
+     timed in — office or home — works with every camera rule on, exactly like the watch list: camera on to Start / Resume,
+     no face → warning → the timer stops, eyes closed 10 s → warning → stop, someone else / not sure → stop. At 6:00 the
+     camera goes off again by itself (unless the VA is on the watch list). The main backend (2026-12-13a) keeps the same hours:
+     a timer whose portal has not switched the camera on by 5 minutes into the hours is stopped there. */
+  var CAM_HOURS=[[1,6],[13,18]];
+  function phtHM(ms){ var t=(ms==null?Date.now():ms);
+    try{ var o={}; new Intl.DateTimeFormat('en-US',{ timeZone:'Asia/Manila', hour12:false, hour:'2-digit', minute:'2-digit' }).formatToParts(new Date(t)).forEach(function(x){ o[x.type]=x.value; });
+      var h=parseInt(o.hour,10); if(h===24) h=0; return { h:h, m:parseInt(o.minute,10) }; }
+    catch(e){ var d=new Date(t+8*3600e3); return { h:d.getUTCHours(), m:d.getUTCMinutes() }; } }
+  function camHours(ms){ var t=phtHM(ms); for(var i=0;i<CAM_HOURS.length;i++){ if(t.h>=CAM_HOURS[i][0] && t.h<CAM_HOURS[i][1]) return CAM_HOURS[i]; } return null; }
+  function camHoursOn(){ return /^JMB\d{3}$/.test(me()) && !!camHours(); }
+  function hr12(h){ return (h%12||12)+':00 '+(h<12?'AM':'PM'); }
+  function hoursLbl(){ var w=camHours(); return w ? 'Camera on until '+hr12(w[1])+' — '+(w[0]%12||12)+'–'+(w[1]%12||12)+' '+(w[1]<12?'AM':'PM')+' camera hours' : ''; }
+  function camForced(){ return watchOn() || camHoursOn(); }
+  function forcedTxt(){ return watchOn() ? 'Your portal is on camera until '+watchUntil() : hoursLbl(); }
+  function forcedShort(){ var w=camHours(); return watchOn() ? 'On camera until '+watchUntil() : (w ? 'Camera hours · until '+hr12(w[1]) : ''); }
   function watchLoad(force){
     var id=me(); if(!/^JMB\d{3}$/.test(id)) return Promise.resolve();
     if(!force && S.wFor===id && Date.now()-(S.wAt||0)<180000) return Promise.resolve();
@@ -35663,7 +35815,7 @@ var WCAM = (function(){
     var id=me(); if(!id) return null;
     if(id==='ADMIN'){ S.known=true; S.need=false; S.lastRef=Date.now(); return null; }
     await watchLoad();
-    if(camForced()){ S.known=true; S.lastRef=Date.now(); if(!S.need){ S.need=true; ssSet('wcam_need2_', '1'); log('cam_need', 0, ('camera watch list until '+watchUntil()+' · '+(S.watch.reason||'')).slice(0,280)); paint(); } return null; }
+    if(camForced()){ S.known=true; S.lastRef=Date.now(); if(!S.need){ S.need=true; ssSet('wcam_need2_', '1'); log('cam_need', 0, (watchOn() ? ('camera watch list until '+watchUntil()+' · '+((S.watch&&S.watch.reason)||'')) : ('camera hours · '+hoursLbl())).slice(0,280)); paint(); } return null; }
     if(camPass()){ S.known=true; S.lastRef=Date.now(); if(S.need) setNeed(false, 'CAM_PASS', '', ''); return null; }
     if(S._rp) return S._rp;
     S._rp=(async function(){
@@ -35684,7 +35836,7 @@ var WCAM = (function(){
   }
   /* "I'm at the office": check again now; if it still is not the office, show the address the laptop is using */
   async function officeCheck(){
-    if(camForced()){ toast('📷 Your portal is on camera until '+watchUntil()+' — the camera stays on, at the office too.'); return; }
+    if(camForced()){ toast('📷 '+forcedTxt()+' — the camera stays on, at the office too.'); return; }
     if(S._oc) return; S._oc=true;
     toast('🛰 Checking the network this laptop is on…');
     try{
@@ -35698,7 +35850,7 @@ var WCAM = (function(){
   async function start(){
     if(S.stream) return true; if(S.starting) return S.starting;
     if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){ S.st='nocam'; paint(); return false; }
-    S.st='starting'; paint();
+    S.st='starting'; S.startAt=Date.now(); paint();
     S.starting=(async function(){
       try{
         var st=await navigator.mediaDevices.getUserMedia({ video:{ width:{ ideal:640 }, height:{ ideal:480 }, facingMode:'user', frameRate:{ ideal:15, max:20 } }, audio:false });
@@ -35806,12 +35958,13 @@ var WCAM = (function(){
   }
   function enforce(now){
     if(S.firing) return;
-    if(!running() || !S.need){ warnEnd(); S.noSince=0; return; }
+    if(!S.need){ warnEnd(); S.noSince=0; softJudge(now); return; }   // Dec 13: watch-only — never stops the timer
+    if(!running()){ warnEnd(); S.noSince=0; return; }
     if(onBreak()){ warnEnd(); S.noSince=0; return; }
     var camLive=!!(S.track && S.track.readyState==='live' && S.st==='live');
     if(!camLive){
       if(S.warnKind==='face' || S.warnKind==='id' || S.warnKind==='eyes') warnEnd();
-      if(!S.warnKind && !S.starting) warnStart('cam', CAMOFF);
+      if(!S.warnKind && (!S.starting || Date.now()-(S.startAt||0)>45000)) warnStart('cam', CAMOFF);   // Dec 13: an unanswered camera prompt counts as no camera after 45 s
     } else {
       if(S.warnKind==='cam') warnEnd();
       if(S.det && now-S.lastGood>(document.hidden?60000:8000)) S.face=false;   // frames stopped coming → treated as nobody there (a background tab gets a minute)
@@ -35914,6 +36067,70 @@ var WCAM = (function(){
       body:JSON.stringify({ day:day(), employee_id:id, kind:kind, secs:Math.max(0, Math.min(86400, Math.round(secs||0))), note:String(note||'').slice(0,280) }) }).catch(function(){}); }catch(e){}
   }
 
+  /* ── Dec 13: the watch-only judge ── */
+  function isDark(cv){
+    try{ var d=cv.getContext('2d').getImageData(0,0,cv.width,cv.height).data, sum=0, n=0, hi=0;
+      for(var i=0;i<d.length;i+=4*37){ var y=0.299*d[i]+0.587*d[i+1]+0.114*d[i+2]; sum+=y; n++; if(y>40) hi++; }
+      return n>0 && (sum/n)<SOFT_DARK && hi<n*0.02; }catch(e){ return false; }
+  }
+  function softReset(){ S.sOff=0; S.sAway=0; S.sNudged=false; S.sEp={}; softBar(false); }
+  function softDayKey(){ return 'wcam_soft_'+me()+'_'+day(); }
+  function softCount(kind, add){ var o={}; try{ o=JSON.parse(localStorage.getItem(softDayKey())||'{}')||{}; }catch(e){ o={}; } if(add){ o[kind]=(o[kind]||0)+1; try{ localStorage.setItem(softDayKey(), JSON.stringify(o)); }catch(e){} } return o[kind]||0; }
+  var SOFT_TXT={ sleep:['Recorded: asleep on camera', 'Your eyes were closed for over a minute while your timer was running. This is recorded and lowers your Conduct score (once a day for this).'],
+                 away:['Recorded: away from your desk', 'Nobody was at your laptop for 10 minutes while your timer was running, and it was not a break. This is recorded and lowers your Conduct score (once a day for this).'],
+                 camoff:['Recorded: camera off', 'Your camera was off or covered for 5 minutes while your timer was running. This is recorded and lowers your Conduct score (once a day for this). Keep it on while you work.'],
+                 other:['Recorded: someone else on your camera', 'The camera saw someone other than you at your laptop while your timer was running. Only you can work on your timer. This is recorded and lowers your Conduct score.'] };
+  function softViol(kind, ms, note){
+    S.sEp=S.sEp||{}; if(S.sEp[kind]) return; S.sEp[kind]=Date.now();          // once per episode
+    if(softCount(kind)>=SOFT_DAY_MAX) return; softCount(kind, true);
+    var secs=Math.round((ms||0)/1000), id=me(), d=day();
+    log('soft_'+kind, secs, (note||taskNote()).slice(0,280));
+    try{ fetch(APPS_SCRIPT_URL+'?action=cam_viol&employee_id='+encodeURIComponent(id)+'&kind='+encodeURIComponent(kind)+'&secs='+secs+'&day='+encodeURIComponent(d)+
+      '&note='+encodeURIComponent(String(note||taskNote()).slice(0,140))+'&_='+Date.now()).catch(function(){}); }catch(e){}
+    var t=SOFT_TXT[kind]||['Recorded',''];
+    softNote('rec', t[0], t[1]);
+  }
+  function softNote(cls, title, text){
+    var el=document.getElementById('wcam-soft-note');
+    if(!el){ el=document.createElement('div'); el.id='wcam-soft-note'; el.setAttribute('role','status'); document.body.appendChild(el);
+      el.addEventListener('click', function(ev){ if(ev.target && ev.target.getAttribute('data-a')==='ok') el.classList.remove('on'); }); }
+    el.className='on '+cls; el.innerHTML='<p class="t">'+esc(title)+'</p><div>'+esc(text)+'</div><div class="b"><button type="button" data-a="ok">OK</button></div>';
+    clearTimeout(S.sNoteT); S.sNoteT=setTimeout(function(){ try{ el.classList.remove('on'); }catch(e){} }, cls==='nudge'?25000:45000);
+  }
+  function softNoteHide(cls){ var el=document.getElementById('wcam-soft-note'); if(el && el.classList.contains(cls)) el.classList.remove('on'); }
+  function softBar(on){
+    var el=document.getElementById('wcam-soft-bar');
+    if(!on){ if(el) el.classList.remove('on'); return; }
+    if(!el){ el=document.createElement('div'); el.id='wcam-soft-bar'; el.setAttribute('role','alert'); document.body.appendChild(el);
+      el.addEventListener('click', function(ev){ if(ev.target && ev.target.getAttribute('data-a')==='cam'){ start().then(function(ok){ if(!ok) gate(S.st==='denied'?'denied':(S.st==='nocam'?'nocam':(S.st==='virtual'?'virtual':'error'))); }); } }); }
+    var why=S.dark ? 'Your camera looks covered.' : (S.st==='denied' ? 'Your camera is blocked.' : (S.st==='nocam' ? 'No camera found.' : 'Your camera is off.'));
+    var html='<span><b>'+esc(why)+'</b> While your timer runs, keep your camera on. Off for 5 minutes is recorded and lowers your Conduct score.</span>'+(S.dark?'':'<button type="button" data-a="cam">Turn on camera</button>');
+    if(el.innerHTML!==html) el.innerHTML=html; el.classList.add('on');
+  }
+  function softJudge(now){
+    if(!S.soft || !softOn() || onBreak()){ S.sOff=0; S.sAway=0; S.sNudged=false; if(!onBreak()) S.sEp={}; softBar(false); softNoteHide('nudge'); return; }
+    var camLive=!!(S.track && S.track.readyState==='live' && S.st==='live');
+    /* camera off / blocked / covered */
+    if(!camLive || S.dark){ if(!S.sOff) S.sOff=now; softBar(true); if(now-S.sOff>=SOFT_CAMOFF_MS) softViol('camoff', now-S.sOff, (S.dark?'camera covered or black':'camera '+(S.st||'off'))+' · '+taskNote()); }
+    else { if(S.sOff){ S.sOff=0; if(S.sEp) delete S.sEp.camoff; } softBar(false); }
+    if(!camLive || S.dark){ S.sAway=0; return; }
+    /* away from the desk */
+    if(S.det && now-S.lastGood>(document.hidden?90000:30000)) S.face=false;          // frames stopped coming → nobody there
+    if(S.face===false){ if(!S.sAway) S.sAway=now; if(now-S.sAway>=SOFT_AWAY_MS) softViol('away', now-S.sAway, 'no face for '+Math.round((now-S.sAway)/60000)+' min · '+taskNote()); }
+    else if(S.face===true){ if(S.sAway && S.sEp && S.sEp.away) log('soft_back', Math.round((now-S.sAway)/1000), 'back at the desk · '+taskNote()); S.sAway=0; if(S.sEp) delete S.sEp.away; }
+    /* asleep: eyes closed (the Face ID eye check, calibrated per person) */
+    var cs=S.eyesSince||0;
+    if(cs && S.face!==false){
+      var dd=now-cs;
+      if(dd>=SOFT_NUDGE_MS && !S.sNudged){ S.sNudged=true; log('soft_nudge', Math.round(dd/1000), taskNote()); try{ FACEID.chime(); }catch(_c){}
+        softNote('nudge', 'Are you awake?', 'Your eyes have been closed for 20 seconds. Open your eyes. At 60 seconds it is recorded as sleeping.'); }
+      if(dd>=SOFT_SLEEP_MS) softViol('sleep', dd, 'eyes closed '+Math.round(dd/1000)+' s · '+taskNote());
+    } else { if(S.sNudged){ S.sNudged=false; softNoteHide('nudge'); } if(S.sEp) delete S.sEp.sleep; }
+    /* someone else on the camera (the Face ID identity check) */
+    if(S.idBad && S.idWhy==='other') softViol('other', 0, 'someone else on the camera · '+taskNote());
+    else if(S.sEp) delete S.sEp.other;
+  }
+
   /* ── the camera beat (Nov 7f) ──
      Jeth: "If there's no camera, the portal timer should not work at all. That is the main rule."
      While a timer runs, this portal tells the server whether the camera rule is met: once a minute working from home,
@@ -35926,14 +36143,15 @@ var WCAM = (function(){
     var r=null; try{ r=trkRunning; }catch(e){}
     var eid=r && (r.entry_id||r.id); if(!eid) return;
     var camLive=!!(S.track && S.track.readyState==='live' && S.st==='live');
-    var ok=!S.need || camLive || !!onBreak(), now=Date.now();
-    var sig=(S.need?1:0)+':'+(ok?1:0)+':'+eid, every=S.need?60000:300000;
+    var soft=!S.need && !!S.soft;   // Dec 13: the watch-only camera reports too (ok = live and not covered)
+    var ok=S.need ? (camLive || !!onBreak()) : (soft ? ((camLive && !S.dark) || !!onBreak()) : true), now=Date.now();
+    var sig=(S.need?1:0)+':'+(soft?1:0)+':'+(ok?1:0)+':'+eid, every=(S.need||soft)?60000:300000;
     if(sig===S.cbSig && now-S.cbAt<every) return;
     if(sig!==S.cbSig && now-S.cbAt<4000) return;
     S.cbSig=sig; S.cbAt=now;
     try{ fetch(SUPA_URL+'/rest/v1/wfh_cam_beat', { method:'POST', keepalive:true,
       headers:{ apikey:SUPA_KEY, Authorization:'Bearer '+SUPA_KEY, 'Content-Type':'application/json', Prefer:'return=minimal' },
-      body:JSON.stringify({ employee_id:id, entry_id:String(eid).slice(0,80), need:!!S.need, ok:ok, st:String(S.st||'').slice(0,20),
+      body:JSON.stringify({ employee_id:id, entry_id:String(eid).slice(0,80), need:!!S.need, ok:ok, soft:soft, st:String(S.st||'').slice(0,20),
         why:String(S.raw||'').slice(0,60), ip:String(S.rawIp||S.ip||'').slice(0,60),
         info:('known='+(S.known?1:0)+' off='+(S.offSince?Math.round((now-S.offSince)/1000)+'s/'+S.offN:'0')+' explicit='+(explicit()?1:0)+' checked='+(S.rawAt?Math.round((now-S.rawAt)/1000)+'s':'never')+' owns='+(function(){ try{ return trkOwns?1:0; }catch(e){ return '?'; } })()+' vis='+(document.hidden?0:1)).slice(0,160) }) }).catch(function(){}); }catch(e){}
   }
@@ -35949,7 +36167,7 @@ var WCAM = (function(){
     t.addEventListener('click', function(ev){
       if(ev && ev.target && ev.target.closest && ev.target.closest('[data-o]')){ ev.stopPropagation(); officeCheck(); return; }   // Nov 5e
       if(S.st!=='live'){ start().then(function(ok){ if(!ok) gate(S.st==='denied'?'denied':(S.st==='nocam'?'nocam':(S.st==='virtual'?'virtual':'error'))); }); return; }
-      toast('📷 Working from home: your camera stays on while you work. The face check runs on this computer — nothing is recorded.');
+      toast((!S.need && S.soft) ? 'Your camera stays on while your timer runs. It never stops your timer; sleeping, leaving your seat for 10 minutes outside a break, or turning it off is recorded under Conduct.' : '📷 Working from home: your camera stays on while you work. The face check runs on this computer — nothing is recorded.');
     });
     S.tile=t; return t;
   }
@@ -35990,15 +36208,15 @@ var WCAM = (function(){
     else if(S.face===true || S.detFail){ s='ok'; lbl=run?'On camera':'On camera · timer off'; }
     else { s='wait'; lbl='Checking…'; }
     t.setAttribute('data-s', s); t.setAttribute('data-v', live?'1':'0'); t.classList.toggle('warn', !!S.warnKind);
-    var fw=camForced(); t.classList.toggle('watch', fw);
+    var fw=camForced(); t.classList.toggle('watch', fw); t.classList.toggle('soft', !fw && !S.need && !!S.soft);
     var set=function(id, v){ var e=document.getElementById(id); if(e && e.textContent!==v) e.textContent=v; };
     set('wc-lbl', lbl);
-    if(fw) set('wc-who', 'On camera until '+watchUntil());
+    if(fw) set('wc-who', forcedShort()); else if(!S.need && S.soft) set('wc-who', 'Camera on while you work');
     var adm=document.getElementById('wc-adm'); if(adm) adm.style.display=(live && watching())?'':'none';
     if(S.warnKind){ set('wc-cd-n', String(Math.max(0, Math.ceil((S.warnUntil-Date.now())/1000)))); set('wc-cd-t', S.warnKind==='cam'?'Camera off':(S.warnKind==='id'?'Not you on camera':(S.warnKind==='eyes'?'Eyes closed':'No face on camera'))); }
     if(!live){
       set('wc-off-t', S.st==='denied'?'Camera blocked':(S.st==='nocam'?'No camera found':(S.st==='virtual'?'Virtual camera not allowed':(S.st==='starting'?'Starting camera…':'Camera needed'))));
-      set('wc-off-s', S.st==='denied'?'Allow the camera: click the camera icon in the address bar → Allow.':(S.st==='nocam'?'Plug in a webcam, then click here.':(fw?('Your portal is on camera until '+watchUntil()+'. Keep your camera on while you work.'):'Working from home: keep your camera on while you work.')));
+      set('wc-off-s', S.st==='denied'?'Allow the camera: click the camera icon in the address bar → Allow.':(S.st==='nocam'?'Plug in a webcam, then click here.':(fw?(forcedTxt()+'. Keep your camera on while you work.'):((!S.need && S.soft)?'Keep your camera on while your timer runs. Off for 5 minutes lowers your Conduct score.':'Working from home: keep your camera on while you work.'))));
       set('wc-off-b', S.st==='starting'?'Please wait…':(S.st==='denied'?'Try again':'Turn on camera'));
     }
   }
@@ -36017,7 +36235,7 @@ var WCAM = (function(){
             virtual:['Use your real webcam','The portal found only a virtual camera'+(S.virt?' (<b>'+esc(S.virt)+'</b>)':'')+'. Working from home, the timer needs your own webcam — virtual cameras (OBS, ManyCam, Snap Camera…) are not allowed. Close that app, plug in or turn on your webcam, then press <b>Try again</b>.'],
             notoffice:['This laptop is not on the office network', (ip?'The portal sees this laptop on the internet address <b>'+esc(ip)+'</b>, which is not the office internet.':'The portal could not confirm the office network from this laptop just now.')+
               ' If you are at the office: turn off any VPN or proxy (browser extensions too), make sure the laptop is on the office Wi-Fi and not a phone hotspot, then press <b>Check again</b>. If it still says this, tell the admin. They can see this check in the camera log.'] }[kind]||['Camera',''];
-    if(camForced()){ T=[T[0], String(T[1]).replace(/Working from home, /g, 'Your portal is on camera until '+esc(watchUntil())+': ')]; }   // Dec 12: camera watch list
+    if(camForced()){ T=[T[0], String(T[1]).replace(/Working from home, /g, esc(forcedTxt())+': ')]; }   // Dec 12: camera watch list
     var busy=(kind==='checking'||kind==='loading'), vid=(S.stream && kind!=='denied' && kind!=='nocam' && kind!=='notoffice');
     el.innerHTML='<div class="wg" role="dialog" aria-modal="true"><div class="wg-t">📷 '+esc(T[0])+'</div><p class="wg-s">'+T[1]+'</p>'+
       (vid?'<div class="wg-v"><video muted autoplay playsinline></video><i class="wg-ring"></i></div>':'')+
@@ -36064,15 +36282,21 @@ var WCAM = (function(){
     if(id!==S.emp){ S.emp=id; S.known=false; S.lastRef=0; S.need=false; S.offSince=0; S.offN=0; S.watch=undefined; S.wAt=0; S.wFor='';
       try{ S.need=!!id && sessionStorage.getItem('wcam_need2_'+id)==='1' && !camPass(); var o=JSON.parse(sessionStorage.getItem('wcam_off_'+id)||'null'); if(o && o.s && Date.now()-o.s<2*3600*1000){ S.offSince=o.s; S.offN=o.n||1; } }catch(e){} }
     if(!authed()){ if(S.stream) stop('signout'); if(S.ch) chDown(); paint(); return; }
+    /* Dec 13: camera hours start and end on the minute — no waiting for the next network check */
+    try{ var cfN=camForced();
+      if(cfN && !S.need){ S.known=true; S.lastRef=Date.now(); S.need=true; ssSet('wcam_need2_', '1'); log('cam_need', 0, (watchOn()?'camera watch list until '+watchUntil():'camera hours · '+hoursLbl()).slice(0,280)); paint(); }
+      else if(!cfN && S.need && camPass()){ S.need=false; ssSet('wcam_need2_', '0'); log('cam_release', 0, 'camera hours ended'); if(!softOn()) stop('hours'); paint(); }
+    }catch(_ch){}
+    try{ var sw=softOn(); if(sw!==!!S.soft){ S.soft=sw; log(sw?'soft_on':'soft_off', 0, taskNote()); if(!sw) softReset(); paint(); } }catch(_sw){}   // Dec 13: watch-only camera
     try{ camBeat(); }catch(_cb){}   // Nov 7f: the server's camera rule
     var now=Date.now();
     if(now-(S._place||0)>1500){ S._place=now; place(); }
     var every=!S.known?60000:(inShift()?(S.need?NEEDCHK:(S.offSince?FAST:15*60*1000)):15*60*1000);   // Nov 5e
     if((!S.known || now-S.lastRef>=every) && !S._rp && now-(S._rTry||0)>=Math.min(every,60000)){ S._rTry=now; refresh(); }
-    if(!want()){ if(S.stream) stop('idle'); if(S.ch) chDown(); paint(); return; }
-    if(!S.stream && S.known && !S.starting && S.st!=='denied' && S.st!=='nocam' && S.st!=='virtual' && now-S.autoTry>15000){ S.autoTry=now; start(); }
+    if(!want()){ if(S.stream) stop('idle'); if(S.ch) chDown(); softReset(); paint(); return; }
+    if(!S.stream && (S.known || S.soft) && !S.starting && S.st!=='denied' && S.st!=='nocam' && S.st!=='virtual' && now-S.autoTry>15000){ S.autoTry=now; start(); }
     if(S.stream && S.video && !S.video.srcObject) mountVideo();
-    if(S.stream && !S.detBusy && now-S.lastDet>=DET_MS){
+    if(S.stream && !S.detBusy && now-S.lastDet>=(S.need?DET_MS:SOFT_DET_MS)){
       S.detBusy=true; S.lastDet=now;
       try{
         var cv=await grab();
@@ -36080,6 +36304,7 @@ var WCAM = (function(){
           if(!S.det && !S.detFail) loadDet();
           var f=await detect(cv);
           if(f!==null){ S.face=f; S.lastGood=Date.now(); }
+          S.dark=(!S.need && S.soft) ? isDark(cv) : false;   // Dec 13: a covered camera
           if(watching() && Date.now()-S.lastFrame>=FRAME_MS) sendFrame(cv);
         }
       }catch(e){}
@@ -36095,7 +36320,9 @@ var WCAM = (function(){
     window.addEventListener('pagehide', function(){ try{ if(S.stream) S.stream.getTracks().forEach(function(t){ t.stop(); }); }catch(e){} try{ chDown(); }catch(e){} });
   })();
   return { allowWork:allowWork, setWhy:setWhy, start:start, stop:stop, refresh:refresh, markWfh:markWfh, officeCheck:officeCheck,
-    state:function(){ return { need:S.need, why:S.why, ip:S.ip, offSince:S.offSince, offN:S.offN, st:S.st, face:S.face, warn:S.warnKind, admins:S.admins, watching:watching(), ch:!!S.ch, chUp:S.chUp, tracked:S.tracked, fails:S.fails, video:S.rtc?S.rtc.live():0, det:!!S.det, detFail:S.detFail }; }, _S:S };
+    hours:function(ms){ return camHours(ms); }, hoursLbl:hoursLbl, forced:camForced,
+    soft:function(){ return !!S.soft; }, softJudge:function(n){ return softJudge(n==null?Date.now():n); },
+    state:function(){ return { need:S.need, soft:!!S.soft, dark:!!S.dark, why:S.why, ip:S.ip, offSince:S.offSince, offN:S.offN, st:S.st, face:S.face, warn:S.warnKind, admins:S.admins, watching:watching(), ch:!!S.ch, chUp:S.chUp, tracked:S.tracked, fails:S.fails, video:S.rtc?S.rtc.live():0, det:!!S.det, detFail:S.detFail }; }, _S:S };
 })();
 </script>
 <!-- JMB WFH CAMERA · END -->
@@ -36119,6 +36346,17 @@ var WCAM = (function(){
 #fid-modal .fid-pri{ background:#ff6b1a; color:#fff; } #fid-modal .fid-sec{ background:#f1f5f9; color:#0f172a; }
 #fid-modal button[disabled]{ opacity:.55; cursor:default; }
 #login-screen #hcaptcha-container.fid-hide{ display:none !important; }
+#fid-modal .fid3-wrap{ position:relative; width:230px; height:230px; margin:6px auto 12px; border-radius:50%; padding:6px; background:conic-gradient(#16a34a calc(var(--p) * 1%), rgba(148,163,184,.35) 0); transition:background .35s; }
+#fid-modal .fid3-v{ width:100%; height:100%; border-radius:50%; overflow:hidden; background:#0d0c13; }
+#fid-modal .fid3-v video{ width:100%; height:100%; object-fit:cover; transform:scaleX(-1); display:block; }
+#fid3-nudge{ position:fixed; right:18px; bottom:18px; z-index:100060; width:300px; background:#fff; color:#0f172a; border-radius:16px; padding:14px 16px; box-shadow:0 20px 50px -20px rgba(15,23,42,.45); border:1px solid rgba(15,23,42,.08); font-family:inherit; }
+#fid3-nudge b{ font-size:14.5px; font-weight:800; } #fid3-nudge p{ margin:6px 0 10px; font-size:12.5px; line-height:1.5; color:#475569; }
+#fid3-nudge div{ display:flex; gap:8px; } #fid3-nudge button{ border:none; border-radius:10px; padding:8px 13px; font:700 12.5px/1 inherit; font-family:inherit; cursor:pointer; background:#f1f5f9; color:#0f172a; } #fid3-nudge button[data-a="go"]{ background:#ff6b1a; color:#fff; }
+#bio-over{ position:fixed; inset:0; z-index:100080; background:rgba(15,23,42,.55); display:flex; align-items:center; justify-content:center; padding:18px; }
+#bio-over .bo-box{ width:100%; max-width:420px; background:#fff; color:#0f172a; border-radius:18px; padding:20px 20px 16px; box-shadow:0 30px 80px -30px rgba(0,0,0,.6); font-family:inherit; }
+#bio-over b{ font-size:17px; font-weight:800; display:block; } #bio-over p{ margin:8px 0 14px; font-size:13.5px; line-height:1.55; color:#475569; }
+#bio-over .bo-b{ display:flex; gap:8px; justify-content:flex-end; } #bio-over button{ border:none; border-radius:11px; padding:10px 15px; font:700 13px/1 inherit; font-family:inherit; cursor:pointer; }
+#bio-over .bo-pri{ background:#ff6b1a; color:#fff; } #bio-over .bo-sec{ background:#f1f5f9; color:#0f172a; }
 </style>
 <script id="faceid-js">
 /* ══ FACE ID (Jeth, Nov 7, 2026) ══════════════════════════════════════════════════════════════════════════════
@@ -36144,7 +36382,7 @@ var FACEID = (function(){
     body:{ enabled:false }, hand:{ enabled:false }, object:{ enabled:false }, gesture:{ enabled:false }, segmentation:{ enabled:false } };
   /* Nov 9 (v2): the description pass also looks for a SECOND face (someone next to or behind them is noticed); the
      eye pass stays on one face. Human keeps the last config, so both say how many faces they want. */
-  var WITH_DESC={ face:{ detector:{ maxDetected:2 }, description:{ enabled:true } } }, NO_DESC={ face:{ detector:{ maxDetected:1 }, description:{ enabled:false } } };
+  var WITH_DESC={ face:{ detector:{ maxDetected:2, minConfidence:0.3 }, description:{ enabled:true } } }, NO_DESC={ face:{ detector:{ maxDetected:1, minConfidence:0.3 }, description:{ enabled:false } } };   // Dec 13: the confidence is always said (a low-light retry lowers it for one call)
   var EVERY=30000, FAST=6000, BAD_N=3, EYE_MS=2000, EYE_CLOSED_MS=10000;   // Nov 9 (v2): every 30 s (was 60)
   /* Nov 8 (Jeth: "Stop on doubt" — a VA ran the timer with someone else on the camera): "not sure" (0.45–0.60) used to
      never stop anything. Now no confirmed match for DOUBT_MS (at least DOUBT_N unsure checks, every 6 s once in doubt)
@@ -36183,7 +36421,7 @@ var FACEID = (function(){
     return S.P;
   }
   async function embed(src){
-    var h=await load(), r=await h.detect(src, WITH_DESC), L=(r && r.face) || [];
+    var h=await load(), r=(await detectR(h, src, WITH_DESC)).r, L=(r && r.face) || [];   // Dec 13: a dark or unsure frame gets a second, brightened look
     L=L.filter(function(x){ return x && x.score>=0.5; }).sort(function(a,b){ return ((b.box&&b.box[2])||0)-((a.box&&a.box[2])||0); });   // the biggest face is the one in front
     S.faces=L.length;
     var f=L[0];
@@ -36209,7 +36447,7 @@ var FACEID = (function(){
   async function status(force, who){
     var id=who||me(); if(!ID_RE.test(id)) return '';
     if(!force && S.stFor===id && S.status && Date.now()-S.stAt<5*60000) return S.status;
-    try{ var d=await rpc('face_status', { p_emp:id }); if(d && d.ok){ S.status=d.status; S.head=!!d.headshot; S.needsScan=!!d.needs_scan; S.waiting=!!d.waiting; S.stAt=Date.now(); S.stFor=id; } }catch(e){}
+    try{ var d=await rpc('face_status', { p_emp:id }); if(d && d.ok){ S.status=d.status; S.head=!!d.headshot; S.needsScan=!!d.needs_scan; S.waiting=!!d.waiting; S.needsScan3=!!d.needs_scan3; S.scanV=+d.scan_v||0; S.stAt=Date.now(); S.stFor=id; calLoad(id, d); } }catch(e){}
     return S.stFor===id ? S.status : '';
   }
 
@@ -36221,7 +36459,26 @@ var FACEID = (function(){
   function openLevel(){ if(S.ears.length<15) return 0.26; var v=S.ears.slice().sort(function(x,y){ return x-y; }); return v[Math.floor(v.length*0.75)]; }
   /* Nov 7 test on 10 headshots: open eyes 0.20–0.36 (it differs a lot per person, hence the learned level); eyes
      painted shut 0.11–0.23 = 54–73% of that person's open level. Closed = under 62% of their own open level. */
-  function isClosed(ear){ return ear < Math.max(0.10, 0.62*openLevel()); }
+  /* Dec 13 (3D scan): each VA's own eye levels — "open" and "closed" measured in the scan — so narrow eyes and glasses are read
+     right. Closed = within 30% of the way from their own closed level to their open level (the open level follows how they
+     look at the screen during the shift). Without a calibration: the old rule (62% of the learned open level). */
+  function calOk(){ var c=S.cal; return !!(c && c.open>0 && c.closed!=null && c.closed>=0 && c.closed<c.open); }
+  function closedThr(){
+    var live=openLevel();
+    if(calOk()){ var c=S.cal, op=(S.ears.length>=15)?live:c.open; op=Math.max(op, c.closed+0.02); return Math.max(0.06, Math.min(0.78*op, c.closed+0.30*(op-c.closed))); }
+    return Math.max(0.10, 0.62*live);
+  }
+  function isClosed(ear){ return ear < closedThr(); }
+  /* the blink at Start / Resume: a close is 45% of the way down (or the old 80% of open, whichever is easier), reopened at 72% */
+  function blinkThr(eOpen){
+    var lid=0.8*eOpen, re=0.80*eOpen;
+    if(calOk() && S.cal.closed<eOpen){ var c=S.cal; lid=Math.max(lid, c.closed+0.55*(eOpen-c.closed)); re=Math.min(re, c.closed+0.72*(eOpen-c.closed)); }
+    return { lid:lid, re:re };
+  }
+  function calLoad(id, d){
+    if(d && d.eye_open>0){ S.cal={ open:+d.eye_open, closed:(d.eye_closed!=null?+d.eye_closed:null) }; try{ localStorage.setItem('fid_cal_'+id, JSON.stringify(S.cal)); }catch(e){} return; }
+    if(!S.cal){ try{ S.cal=JSON.parse(localStorage.getItem('fid_cal_'+id)||'null'); }catch(e){ S.cal=null; } }
+  }
 
   /* ── registration (one box: Start from home, or sign-in for people with no reference) ── */
   function modal(html){
@@ -36302,16 +36559,17 @@ var FACEID = (function(){
     eyesStep.last={ open:0, low:0, dark:0, dlow:0, how:'' };
     while(Date.now()-t0<ms){
       if(stop && stop()) return 'fail';
-      var cv=frame(video), r=await h.detect(cv, NO_DESC), f=r && r.face && r.face[0], ear=f ? earOf(f.mesh) : null;
+      var cv=frame(video), D=await detectR(h, cv, NO_DESC), r=D.r, f=r && r.face && r.face[0], ear=f ? earOf(f.mesh) : null; cv=D.cv;
       if(ear!=null){ seen=true;
         var dk=eyeDark(cv, f.mesh), pitch=(f.rotation && f.rotation.angle && typeof f.rotation.angle.pitch==='number') ? f.rotation.angle.pitch : null;
         ears.push(ear); if(dk!=null) darks.push(dk); if(pitch!=null) pitches.push(pitch);
         var eOpen=Math.max(hint||0, pctl(ears, 0.8)), dOpen=darks.length>=3 ? pctl(darks, 0.8) : 0;
         var p0=pitches.length ? pctl(pitches, 0.5) : null, tilted=(pitch!=null && p0!=null && Math.abs(pitch-p0)>0.30);   // Nov 9H: was 0.14 — closing the eyes moves the pitch estimate on some faces
         if(ear<low) low=ear; if(dk!=null && dk<dlow) dlow=dk;
-        var byLid=ears.length>=3 && ear<0.8*eOpen && !tilted, byDark=dOpen>0.12 && dk!=null && dk<0.6*dOpen && !tilted;
+        var lt=blinkThr(eOpen);   // Dec 13: the person's own eye levels (3D scan) when we have them
+        var byLid=ears.length>=3 && ear<lt.lid && !tilted, byDark=dOpen>0.12 && dk!=null && dk<0.6*dOpen && !tilted;
         if(phase===0 && (byLid || byDark)){ phase=1; eyesStep.last.how=byLid ? (byDark ? 'lids + iris' : 'lids') : 'iris'; beep(); }
-        else if(phase===1 && ear>0.80*eOpen && (dk==null || !dOpen || dk>0.70*dOpen)){   // Nov 9H: reopen at 80 % (was 88 %)
+        else if(phase===1 && ear>lt.re && (dk==null || !dOpen || dk>0.70*dOpen)){   // Nov 9H: reopen at 80 % (was 88 %)
           eyesStep.last={ open:eOpen, low:low, dark:dOpen, dlow:dlow, how:eyesStep.last.how }; return 'pass'; }
         eyesStep.last={ open:eOpen, low:low, dark:dOpen, dlow:(dlow<9?dlow:0), how:eyesStep.last.how };
       }
@@ -36326,7 +36584,7 @@ var FACEID = (function(){
     var h=await load(), t0=Date.now(), away=false, seen=false;
     while(Date.now()-t0<ms){
       if(stop && stop()) return 'fail';
-      var r=await h.detect(frame(video), NO_DESC), f=r && r.face && r.face[0];
+      var r=(await detectR(h, frame(video), NO_DESC)).r, f=r && r.face && r.face[0];
       var yaw=f && f.rotation && f.rotation.angle ? f.rotation.angle.yaw : null;
       if(yaw!=null){ seen=true; var ay=Math.abs(yaw); if(!away && ay>=0.16) away=true; else if(away && ay<=0.12) return 'pass'; }
       await sleep(110);
@@ -36383,20 +36641,139 @@ var FACEID = (function(){
       camLog('face_scan_done', (d.status==='approved' ? 'approved (HR photo '+d.head+')' : 'waiting for the admin')+(d.flag ? ' · '+d.flag : '')); }
     return d;
   }
-  /* the scan box (My Profile, Start / Resume, sign-in). Resolves 'approved' | 'waiting' | false */
+  /* ── Dec 13: robust detection. A dark room or an unsure frame gets a second look: brightened, with a lower detector bar
+     for that one call (Human keeps the last setting, so every normal call says its own bar). ── */
+  function boost(cv, b){
+    try{ var k=Math.min(2.6, Math.max(1.15, 120/Math.max(20, b))), c=document.createElement('canvas'); c.width=cv.width||cv.videoWidth||640; c.height=cv.height||cv.videoHeight||480;
+      var x=c.getContext('2d'); x.filter='brightness('+k.toFixed(2)+') contrast(1.15)'; x.drawImage(cv, 0, 0, c.width, c.height); return c; }catch(e){ return cv; }
+  }
+  async function detectR(h, cv, cfg){
+    var r=await h.detect(cv, cfg), L=(r && r.face) || [];
+    if(L.length && L[0].score>=0.5) return { r:r, cv:cv, light:null };
+    var b=128; try{ b=bright(cv); }catch(e){}
+    var c2=b<95 ? boost(cv, b) : cv, cfg2=JSON.parse(JSON.stringify(cfg)); cfg2.face.detector.minConfidence=0.2;
+    var r2=null; try{ r2=await h.detect(c2, cfg2); }catch(e){ r2=null; }
+    var L2=(r2 && r2.face) || [];
+    if(L2.length && (!L.length || L2[0].score>L[0].score)) return { r:r2, cv:c2, light:b, boosted:c2!==cv };
+    return { r:r, cv:cv, light:b };
+  }
+
+  /* ══ 3D FACE SCAN (Dec 13, Jeth: "a 3D, not just a picture … scan their full face … super duper accurate face recognition, so it
+     will not end up with complaints") ══
+     A laptop webcam has no depth sensor, so the "3D" is the face from every side: the 468-point face mesh gives the head angles and
+     the scan keeps 16 clean samples — 4 from the front, 3 turned left, 3 turned right, 2 chin up, 2 chin down, 2 closer — each one
+     checked for light, size, sharpness, one face only, open eyes and the right angle, with live guidance. Then the eyes close for 2
+     seconds: that is the person's own "open" and "closed" eye level, used by the blink check and the anti-sleep rule. The server
+     compares every later check with the whole set AND with everyone else on file: it must be clearly closer to this VA than to any
+     colleague (face_verify cohort margin), so a look-alike fails and a real face is not refused for one bad angle. */
+  var POSES3=[ { k:'front', t:'Look straight at the camera', n:4 }, { k:'side1', t:'Turn your head slowly to the left', n:3 }, { k:'side2', t:'Now turn slowly to the right', n:3 },
+               { k:'tilt1', t:'Lift your chin a little', n:2 }, { k:'tilt2', t:'Now lower your chin a little', n:2 }, { k:'near', t:'Lean a little closer to the camera', n:2 },
+               { k:'eyes', t:'Close your eyes for 2 seconds, then open them', n:0 } ];
+  var FACE3D_DUE=Date.parse('2026-12-16T23:59:00+08:00');   // after this, the 3D scan is needed before Start / Resume
+  function sharp(cv, box){   // variance of a simple Laplacian over the face, 64×64 grey (a blurry frame scores low)
+    try{ var t=document.createElement('canvas'); t.width=64; t.height=64; var x=t.getContext('2d'), w=cv.width||640, hh=cv.height||480;
+      var bx=box || [w*0.25, hh*0.15, w*0.5, hh*0.7]; x.drawImage(cv, bx[0], bx[1], Math.max(8, bx[2]), Math.max(8, bx[3]), 0, 0, 64, 64);
+      var d=x.getImageData(0,0,64,64).data, g=new Float32Array(4096); for(var i=0;i<4096;i++) g[i]=0.299*d[i*4]+0.587*d[i*4+1]+0.114*d[i*4+2];
+      var sm=0, s2=0, n=0; for(var yy=1;yy<63;yy++) for(var xx=1;xx<63;xx++){ var k=yy*64+xx, L=4*g[k]-g[k-1]-g[k+1]-g[k-64]-g[k+64]; sm+=L; s2+=L*L; n++; }
+      var m=sm/n; return s2/n-m*m; }catch(e){ return 999; }
+  }
+  /* one quality gate for a scan sample: '' = good, otherwise what to tell the person (pure — unit-tested) */
+  function gate3(q){
+    if(q.light!=null && q.light<38) return 'Too dark — turn on a light or face a window.';
+    if(q.faces>1) return 'Only you in the picture, please.';
+    if(!q.face) return (q.light!=null && q.light<70) ? 'We cannot see your face — more light on your face, please.' : 'Keep your face inside the circle.';
+    if(!(q.score>=0.6)) return 'Hold still and face the light.';
+    if(q.w<0.16) return 'Come a little closer to the camera.';
+    if(q.w>0.72) return 'Move back a little.';
+    if(q.sharp!=null && q.sharp<6) return 'Hold still — the picture is blurry.';
+    if(q.ear!=null && q.open>0 && q.ear<0.7*q.open) return 'Keep your eyes open for this one.';
+    return '';
+  }
+  /* is the head at the angle this step asks for? a = { yaw, pitch, w }, base = the front medians (pure — unit-tested).
+     Left and right are not trusted by sign (cameras mirror): the second side must simply be the other way. Same for chin up/down. */
+  function pose3(k, a, base, st){
+    if(!a || a.yaw==null) return k==='front' || k==='near';
+    var dy=a.yaw-(base.yaw||0), dp=(a.pitch==null ? 0 : a.pitch-(base.pitch||0));
+    if(k==='front') return Math.abs(a.yaw)<=0.22 && Math.abs(a.pitch||0)<=0.32;
+    if(k==='side1'){ if(Math.abs(dy)<0.17 || Math.abs(dy)>0.75) return false; st.ys=dy>0?1:-1; return true; }
+    if(k==='side2'){ if(Math.abs(dy)<0.17 || Math.abs(dy)>0.75) return false; return !st.ys || (dy>0?1:-1)===-st.ys; }
+    if(k==='tilt1'){ if(Math.abs(dp)<0.09 || Math.abs(dp)>0.6 || Math.abs(dy)>0.3) return false; st.ps=dp>0?1:-1; return true; }
+    if(k==='tilt2'){ if(Math.abs(dp)<0.09 || Math.abs(dp)>0.6 || Math.abs(dy)>0.3) return false; return !st.ps || (dp>0?1:-1)===-st.ps; }
+    if(k==='near') return Math.abs(dy)<=0.3 && base.w>0 && a.w>=base.w*1.18;
+    return true;
+  }
+  function poseHint(k){ return k==='side1'?'Turn your head a little more to the side.':k==='side2'?'Turn the other way — a little more.':k==='tilt1'?'Lift your chin a little more.':k==='tilt2'?'Lower your chin a little more.':k==='near'?'Lean in a little closer.':'Look straight at the camera.'; }
+  async function guided3(vid, ui){
+    var h; try{ h=await load(); }catch(e){ return { err:'The face check could not load. Check your internet, then try again.' }; }
+    var poses=[], snapCv=null, openE=[], st={}, base={ yaw:0, pitch:0, w:0 }, fy=[], fp=[], fw=[], noLive=false, eye=null, total=2, got=0;
+    POSES3.forEach(function(p){ total+=p.n; });
+    function prog(){ try{ ui.ring(Math.min(1, got/total)); }catch(e){} }
+    for(var i=0;i<POSES3.length;i++){
+      var P=POSES3[i]; ui.step(i, 'on'); ui.big(P.t); await sleep(900);
+      if(P.k==='eyes'){
+        var ev=await eyesStep(vid, 15000, ui.stop, openE.length ? median(openE) : 0);
+        if(ui.stop()) return { err:'closed' };
+        if(ev==='pass'){ var EL=eyesStep.last||{}, op=openE.length ? median(openE) : EL.open; if(op>0 && EL.low>0 && EL.low<0.85*op) eye={ open:r4(op), closed:r4(EL.low) }; }
+        else {
+          ui.msg('We could not read your eyes. Turn your head to one side, then look back at the camera.'); ui.big('Turn your head to one side, then back');
+          var tv=await turnStep(vid, 12000, ui.stop); if(ui.stop()) return { err:'closed' };
+          if(tv!=='pass'){ noLive=true; try{ camLog('eye_stats', '3D scan: eyes and head turn not read, sent to the admin · '+eyesNote()); }catch(_l){} }
+          else { try{ camLog('eye_stats', '3D scan: eyes step replaced by a head turn · '+eyesNote()); }catch(_l){} }
+          ui.msg('');
+        }
+        got+=2; prog(); ui.step(i, 'done'); continue;
+      }
+      var n=0, tries=0, miss=0;
+      while(n<P.n && tries<P.n*16){
+        tries++; if(ui.stop()) return { err:'closed' };
+        var cv=frame(vid), D=await detectR(h, cv, WITH_DESC), r=D.r, Lf=((r && r.face) || []).filter(function(x){ return x && x.score>=0.45; });
+        var f=Lf[0], bw=f ? ((f.boxRaw && f.boxRaw[2]) || 0.3) : 0, ang=(f && f.rotation && f.rotation.angle) ? f.rotation.angle : null;
+        var q={ light:(D.light!=null ? D.light : bright(cv)), faces:Lf.length, face:!!(f && f.embedding), score:f ? f.score : 0, w:bw,
+                sharp:(f && f.box) ? sharp(D.cv, f.box) : null, ear:f ? earOf(f.mesh) : null, open:(P.k==='front' || !openE.length) ? 0 : median(openE) };
+        var bad=gate3(q);
+        if(bad){ ui.msg(bad); await sleep(380); continue; }
+        var a={ yaw:ang ? ang.yaw : null, pitch:ang ? ang.pitch : null, w:bw };
+        if(!pose3(P.k, a, base, st)){ miss++; if(miss>2) ui.msg(poseHint(P.k)); await sleep(300); continue; }
+        var e=Array.prototype.slice.call(f.embedding);
+        if(P.k!=='front'){ var m0=avg(poses.filter(function(x){ return x.p==='front'; }).map(function(x){ return x.e; })); if(h.match.similarity(e, m0)<0.38){ ui.msg('Hold still — only you in the picture.'); await sleep(350); continue; } }
+        ui.msg(''); poses.push({ p:P.k, e:e.map(r4) }); n++; got++; prog();
+        if(P.k==='front'){ if(!snapCv) snapCv=cv; if(a.yaw!=null) fy.push(a.yaw); if(a.pitch!=null) fp.push(a.pitch); fw.push(bw); if(q.ear!=null) openE.push(q.ear);
+          base={ yaw:fy.length ? median(fy) : 0, pitch:fp.length ? median(fp) : 0, w:fw.length ? median(fw) : 0 }; }
+        await sleep(260);
+      }
+      if(n<P.n){ ui.step(i, ''); return { err:P.k==='front' ? 'We could not get a clear look at your face. Light on your face, only you in the picture, then try again.' : 'That angle did not work. '+poseHint(P.k)+' Then start the scan again.' }; }
+      ui.step(i, 'done');
+    }
+    var fronts=poses.filter(function(x){ return x.p==='front'; }).map(function(x){ return x.e; }), mean=avg(fronts), worst=1;
+    fronts.forEach(function(e){ var x=h.match.similarity(e, mean); if(x<worst) worst=x; });
+    if(worst<0.55) return { err:'The scan was not steady. Keep only your face in the picture and try again.' };
+    return { mean:mean, poses:poses, snap:snap(snapCv || frame(vid)), nolive:noLive, eye:eye };
+  }
+  async function enroll3(id, cap){
+    var q={ p_emp:id, p_emb:cap.mean, p_poses:cap.poses, p_snap:cap.snap, p_device:(function(){ try{ return _devId(); }catch(e){ return ''; } })(), p_nolive:!!cap.nolive, p_eye:cap.eye||null };
+    var d=null; try{ d=await rpc('face_enroll3', q); }catch(e){}
+    if(d && d.ok){ S.stAt=0; S.needsScan=false; S.needsScan3=false;
+      if(d.status==='approved'){ S.status='approved'; S.stFor=id; S.scanV=3; if(cap.eye){ S.cal={ open:cap.eye.open, closed:cap.eye.closed }; try{ localStorage.setItem('fid_cal_'+id, JSON.stringify(S.cal)); }catch(_c){} } }
+      else alertAdmin('register', d.head, id);
+      camLog('face_scan3_done', (d.status==='approved' ? 'approved' : 'waiting for the admin')+' · '+(d.angles||0)+' angles'+(cap.eye ? ' · eyes '+cap.eye.open+'/'+cap.eye.closed : ' · no eye baseline')+(d.flag ? ' · '+d.flag : '')); }
+    return d;
+  }
+  /* the scan box (My Profile, the 3D-scan card, Start / Resume, sign-in). Resolves 'approved' | 'waiting' | false */
   function scanFlow(opt){
     opt=opt||{}; var id=opt.id||me();
     return new Promise(function(resolve){
-      var el=modal('<div class="fid-t">'+(opt.title||'Register your face')+'</div>'+(opt.sub?'<p class="fid-s">'+opt.sub+'</p>':'')+
-        '<div class="fid-steps"><i></i><i></i><i></i><i></i></div><div class="fid-big" id="fid-big">Get ready</div>'+
-        '<div class="fid-v"><video muted playsinline></video><i class="fid-ring"></i></div>'+
-        '<label class="fid-c on"><input type="checkbox" id="fid-ok"> I agree to face checks when I sign in and while I work from home.</label>'+
-        '<p class="fid-small">About 20 seconds: look straight, turn a little left and right, then close and open your eyes (a soft beep means we saw it). Light on your face, only you in the picture. The portal keeps face templates (numbers, not photos) and one small picture for your admin.</p>'+
+      var bars=POSES3.map(function(){ return '<i></i>'; }).join('');
+      var el=modal('<div class="fid-t">'+(opt.title||'3D face scan')+'</div>'+(opt.sub?'<p class="fid-s">'+opt.sub+'</p>':'')+
+        '<div class="fid-steps">'+bars+'</div><div class="fid-big" id="fid-big">Get ready</div>'+
+        '<div class="fid3-wrap" style="--p:0"><div class="fid3-v"><video muted playsinline></video></div></div>'+
+        '<label class="fid-c on"><input type="checkbox" id="fid-ok"> I agree to face checks when I sign in and while I work.</label>'+
+        '<p class="fid-small">About 40 seconds: look straight, turn left and right, chin up and down, lean in, then close your eyes for 2 seconds (a soft beep means we saw it). Light on your face, only you in the picture. The portal keeps face templates (numbers, not photos) and one small picture for your admin.</p>'+
         '<div class="fid-msg" id="fid-msg"></div><div class="fid-b"><button type="button" class="fid-sec" data-a="close">'+(opt.closeLabel||'Close')+'</button><button type="button" class="fid-pri" data-a="go">Start the scan</button></div>');
       var vid=null, done=false;
       function fin(v){ if(done) return; done=true; close(); resolve(v); }
       var ui={ big:function(t){ var b=document.getElementById('fid-big'); if(b) b.textContent=t; },
                step:function(i, cls){ var b=el.querySelectorAll('.fid-steps i')[i]; if(b) b.className=cls; },
+               ring:function(p){ var w=el.querySelector('.fid3-wrap'); if(w) w.style.setProperty('--p', String(Math.round(p*100))); },
                msg:function(t, good){ msg(t, good); }, stop:function(){ return done; } };
       openCam(el).then(function(v){ vid=v; }).catch(function(){ msg('The camera did not start. Allow the camera (the camera icon in the address bar), then try again.'); });
       load().catch(function(){});
@@ -36405,13 +36782,13 @@ var FACEID = (function(){
         if(b.getAttribute('data-a')==='close'){ fin(false); return; }
         if(!document.getElementById('fid-ok').checked){ msg('Tick the box to agree first.'); return; }
         if(!vid){ msg('Waiting for the camera…'); return; }
-        b.disabled=true; msg('Getting the face check ready… the first time takes a few seconds.', true);
-        var cap=await guided(vid, ui); if(done) return;
+        b.disabled=true; msg('Getting the face check ready… the first time takes a few seconds.', true); ui.ring(0);
+        var cap=await guided3(vid, ui); if(done) return;
         if(cap.err){ if(cap.err!=='closed'){ msg(cap.err); ui.big('Try again'); b.disabled=false; } return; }
         ui.big('Saving…');
-        var d=await enroll(id, cap); if(done) return;
-        if(d && d.ok && d.status==='approved'){ ui.big('Done'); msg('Face registered. It matches your HR photo, so it is approved.', true); setTimeout(function(){ fin('approved'); }, 1300); return; }
-        if(d && d.ok){ ui.big('Sent'); msg('Sent to your admin for approval.'+(cap.nolive ? ' The camera could not see your eyes close, so your admin checks your picture.' : '')+(opt.waitNote ? ' '+opt.waitNote : ''), true); setTimeout(function(){ fin('waiting'); }, cap.nolive ? 3600 : 2200); return; }
+        var d=await enroll3(id, cap); if(done) return;
+        if(d && d.ok && d.status==='approved'){ ui.big('Done'); msg('3D face scan saved. It matches your approved face, so it is active now.', true); setTimeout(function(){ fin('approved'); }, 1400); return; }
+        if(d && d.ok){ ui.big('Sent'); msg('Sent to your admin for approval. Your current face keeps working until then.'+(cap.nolive ? ' The camera could not see your eyes close, so your admin checks your picture.' : '')+(opt.waitNote ? ' '+opt.waitNote : ''), true); setTimeout(function(){ fin('waiting'); }, cap.nolive ? 3600 : 2400); return; }
         if(d && d.error==='NOT_YOU'){ ui.big('Not saved'); msg('This face does not match the face approved for '+id+'. Only '+id+' can scan for this account. If the saved face is wrong, ask your admin to reset it.'); return; }
         ui.big('Try again'); msg('Could not save. Check your internet, then try again.'); b.disabled=false;
       };
@@ -36484,23 +36861,168 @@ var FACEID = (function(){
     liveCheck(W, id);
   }
 
-  /* Start / Resume from home: a face to compare with must exist (scan or headshot) */
+  /* ══ Dec 13 (Jeth: "whenever they need to start the timer, it will require their face scan, not just on the login … some of
+     the VAs is the one who start their timer while they are sleeping or on the nap room" · "I need to implement something that
+     they can't deceive us") ══ EVERY Start and Resume — office or home, any hour — goes through the face gate (faceGate):
+       · the camera opens in the box (the work-from-home / camera-hours camera is reused when it is already on),
+       · BLINK: close and open the eyes once within 10 s (a photo or a picture on a phone can't); on the third try a head
+         turn counts instead (some faces don't show a close to the camera),
+       · MATCH: the face must be this VA's approved face (face_verify, ≥ 0.60). Someone else → refused at once + the admin.
+     3 failed tries → still refused, and the admin is told. A blocked camera (permission denied) or a virtual camera is
+     refused until fixed. No camera on the laptop, or the face check can't load / the face service is down → allowed, but
+     logged (start_nocam / start_nocheck) and the admin is told every time — never silent. Owner / admin accounts: no gate.
+     One passed check covers the Start → Resume hand-off within 60 s (startTimer may resume a paused copy of the task). */
   async function allowWork(){
     var id=me(); if(!/^JMB\d{3}$/.test(id)) return true;
-    var w=null; try{ w=WCAM.state(); }catch(e){} if(!w || !w.need) return true;
-    var st=await status(true); if(!st) return true;                 // no answer from the server → never block work on our outage
+    if(S.passFor===id && Date.now()-(S.passAt||0)<60000) return true;
+    var w=null; try{ w=WCAM.state(); }catch(e){} var need=!!(w && w.need);
+    function pass(){ S.passFor=id; S.passAt=Date.now(); try{ bioOverLog(id); }catch(_b){} return true; }
+    function done(x){ return (x===false || x==='cancel') ? false : pass(); }
+    var st=await status(true);
+    if(!st){ camLog('start_nocheck', 'the face service did not answer — Start/Resume without a face check'); alertAdmin('nocheck', null); return pass(); }   // never block work on our outage, never silently
     if(st==='approved' || S.head){
-      if(S.needsScan){                                              // Nov 9 (v2): the old quick scan → the guided scan, once
-        var r=await scanFlow({ title:'One-time face scan', sub:'Before your next timer: a 20-second scan so the portal knows your face from every angle. You only do this once.', closeLabel:'Later',
+      /* Dec 13: the 3D scan, once. Until Dec 16 it is offered (Later = not again today); from Dec 17 it is needed before the timer —
+         closing it refuses this Start, but after 3 tries in a row the timer starts anyway (logged + the admin is told), so nobody is
+         locked out. A scan sent to the admin counts as done: the current face keeps working until it is approved. */
+      if(S.needsScan3 || S.needsScan){
+        var due3=Date.now()>=FACE3D_DUE, k3='fid3_later_'+id, later3=false; try{ later3=localStorage.getItem(k3)===day(); }catch(_k){}
+        if(due3 || !later3){
+          var r3=await scanFlow({ title:'New 3D face scan', sub:due3 ? 'Needed before your timer: a 40-second scan from every angle, so the face checks know you well.' : 'A 40-second scan from every angle, so the face checks know you well and stop asking twice. Needed from December 17.',
+            closeLabel:due3 ? 'Close' : 'Later', waitNote:'You can keep working meanwhile.' });
+          if(r3){ S.scan3Miss=0; await status(true); }
+          else if(!due3){ try{ localStorage.setItem(k3, day()); }catch(_k){} }
+          else { S.scan3Miss=(S.scan3Miss||0)+1; if(S.scan3Miss<3){ toast('The 3D face scan is needed before your timer.'); return false; }
+                 camLog('scan3_skipped', '3D scan not done after the due date — timer started after 3 tries'); alertAdmin('scan3', null); }
+        }
+      }
+      else if(S.needsScan){                                         // Nov 9 (v2): the old quick scan → the guided scan, once
+        var rs=await scanFlow({ title:'One-time face scan', sub:'Before your next timer: a 20-second scan so the portal knows your face from every angle. You only do this once.', closeLabel:'Later',
           waitNote:'You can keep working meanwhile.' });
-        if(!r) return false;
+        if(!rs) return false;
         await status(true);
       }
-      return await startMatch(id);                                  // Nov 8: it has to be them, now — not just a face on file
+      var r=await faceGate(id, { kind:'start' });
+      if(r!=='noref') return done(r);
     }
-    if(st==='pending' || S.waiting){ await infoBox('Waiting for your admin', 'Your face scan is waiting for your admin\'s approval. You can start your timer from home once it is approved.'); return false; }
-    var rr=await register(); if(rr==='approved') return await startMatch(id);
+    if(st==='pending' || S.waiting){
+      if(need){ await infoBox('Waiting for your admin', 'Your face scan is waiting for your admin\'s approval. You can start your timer on camera once it is approved.'); return false; }
+      camLog('start_face_pending', 'face scan waiting for the admin — Start/Resume without a face match'); return pass();
+    }
+    var rr=await register();                                        // no face to compare with yet: register once
+    if(rr==='approved'){ await status(true); var r2=await faceGate(id, { kind:'start' }); return done(r2==='noref' ? 'nocheck' : r2); }
+    if(rr==='waiting' && !need){ camLog('start_face_pending', 'face scan sent to the admin — Start/Resume without a face match'); return pass(); }
     return false;
+  }
+  /* a bio break that ran past 5 minutes: when the VA is back (their next Start / Resume passes the face gate) */
+  function bioOverLog(id){
+    var k='bio_over_'+id, o=null; try{ o=JSON.parse(localStorage.getItem(k)||'null'); }catch(e){ o=null; }
+    if(!o || !o.start) return; try{ localStorage.removeItem(k); }catch(e){}
+    if(Date.now()-o.start>8*3600e3) return;
+    var away=Math.round((Date.now()-o.start)/60000), over=Math.max(0, Math.round((Date.now()-(o.end||o.start))/60000));
+    camLog('bio_over', 'back '+away+' min after the bio break began — '+over+' min past the 5 · the timer had stopped at the 5-minute mark');
+    if(over>=5) alertAdmin('bio', away);
+  }
+  var VIRT_RE=/\bobs\b|virtual|manycam|snap camera|xsplit|mmhmm|splitcam|\bvcam\b|e2esoft|fake ?cam|chromacam|nvidia broadcast|webcamoid|camtwist/i;
+  /* the face gate. Resolves 'ok' | 'nocam' | 'nocheck' (allowed, logged) | 'noref' (no approved face to compare with) | false */
+  function faceGate(id, opt){
+    opt=opt||{}; var bio=(opt.kind==='bio'), where=bio?'the bio-break return':'Start/Resume', L=bio?'bio_back':'start';
+    var W=null; try{ W=WCAM._S; }catch(e){}
+    var shared=!!(W && W.stream && W.st==='live' && W.track && W.track.readyState==='live');
+    try{ window.focus(); }catch(e){}
+    var el=modal('<div class="fid-t">'+(opt.title||'Face check to start')+'</div><p class="fid-s">'+(opt.sub||'Look at the camera, then blink once. Only you can start your timer.')+'</p>'+
+      '<div class="fid-v"><video muted playsinline></video><i class="fid-ring"></i></div>'+
+      '<div class="fid-big" id="fid-big">Getting the camera ready…</div><div class="fid-msg" id="fid-msg"></div>'+
+      '<div class="fid-b"><button type="button" class="fid-sec" data-a="close">Close</button><button type="button" class="fid-pri" data-a="retry" style="display:none">Try again</button></div>');
+    var vid=el.querySelector('video'); vid.muted=true; vid.setAttribute('playsinline','');
+    return new Promise(function(resolve){
+      var done=false, fails=0;
+      function big(t){ var b=document.getElementById('fid-big'); if(b) b.textContent=t; }
+      function fin(v){ if(done) return; done=true; try{ if(shared) vid.srcObject=null; }catch(e){} close(); resolve(v); }   // the shared camera keeps running
+      function retry(on){ var b=el.querySelector('[data-a="retry"]'); if(b){ b.style.display=on?'':'none'; b.disabled=false; } }
+      function stopped(){ return done; }
+      el.onclick=function(ev){ var b=ev.target && ev.target.closest && ev.target.closest('button[data-a]'); if(!b || b.disabled) return;
+        if(b.getAttribute('data-a')==='close'){ camLog(L+'_closed', 'the face check was closed at '+where); fin(false); return; }
+        retry(false); run(); };
+      function failOnce(text, note){
+        fails++; camLog(L+'_refused', note+' · try '+fails);
+        if(fails>=3){ alertAdmin('liveness', null); msg(text+' This was try '+fails+' — your admin has been told.'); }
+        else msg(text+' Then press Try again.');
+        big('Not confirmed'); retry(true);
+      }
+      async function camOn(){
+        if(shared){
+          try{ vid.srcObject=W.stream; var p=vid.play(); if(p && p.catch) p.catch(function(){}); }catch(e){}
+          for(var i=0;i<20 && !(vid.videoWidth>0);i++) await sleep(100);
+          if(vid.videoWidth>0) return 'ok';
+          shared=false; try{ vid.srcObject=null; }catch(e){}
+        }
+        if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return 'nocam';
+        try{ await openCam(el); }
+        catch(e){
+          var n=e && e.name;
+          if(n==='NotAllowedError' || n==='SecurityError') return 'denied';
+          if(n==='NotFoundError' || n==='OverconstrainedError') return 'nocam';
+          try{ var devs=await navigator.mediaDevices.enumerateDevices(); if(devs && devs.length && !devs.some(function(d){ return d.kind==='videoinput'; })) return 'nocam'; }catch(_d){}
+          return 'busy';
+        }
+        var lb=''; try{ lb=String(((vid.srcObject && vid.srcObject.getVideoTracks()[0])||{}).label||''); }catch(e){}
+        if(VIRT_RE.test(lb)){ try{ vid.srcObject.getTracks().forEach(function(t){ t.stop(); }); }catch(e){} vid.srcObject=null; camLog('virtual_cam', 'refused at '+where+': '+lb); return 'virtual'; }
+        return 'ok';
+      }
+      async function run(){
+        msg('');
+        if(!vid.srcObject){
+          big('Getting the camera ready…');
+          var c=await camOn(); if(done) return;
+          if(c==='nocam'){ camLog(L+'_nocam', 'no camera on this laptop — '+(bio?'break ended':'timer started')+' without a face check'); alertAdmin('nocam', null); fin('nocam'); return; }
+          if(c==='denied'){ big('Allow the camera'); msg('The camera is blocked. Click the camera icon in the address bar, choose Allow, then press Try again.'); camLog(L+'_refused', 'camera blocked (permission) at '+where); retry(true); return; }
+          if(c==='virtual'){ big('Use your real webcam'); msg('Virtual cameras (OBS, ManyCam, Snap Camera…) are not allowed. Close that app and use your webcam, then press Try again.'); retry(true); return; }
+          if(c==='busy'){ big('The camera did not start'); msg('Close other apps that may be using it (Zoom, Teams, Discord), then press Try again.'); retry(true); return; }
+        }
+        big('Getting the face check ready…'); msg('The first time takes a few seconds.', true);
+        try{ await Promise.race([ load(), sleep(30000).then(function(){ throw new Error('slow'); }) ]); }
+        catch(e){ if(done) return; camLog(L+'_nocheck', 'the face check did not load — '+(bio?'break ended':'timer started')+' without a face check'); alertAdmin('nocheck', null); fin('nocheck'); return; }
+        if(done) return;
+        big('Blink once'); msg('Look at the camera, close your eyes for a moment, then open them. A soft beep means we saw it.', true);
+        var lv=await eyesStep(vid, 10000, stopped); if(done) return;
+        if(lv!=='pass' && fails>=2){   // third try: a head turn counts instead (a photo can't do either)
+          big('Turn your head to one side, then back'); msg('We could not read your eyes. Turn your head a little to one side, then look back at the camera.', true);
+          var tv=await turnStep(vid, 10000, stopped); if(done) return;
+          if(tv==='pass'){ lv='pass'; camLog('eye_stats', where+': blink not read, head turn used · '+eyesNote()); }
+        }
+        if(lv!=='pass'){ failOnce(lv==='n/a' ? 'We could not see your face. Sit in front of the camera with light on your face.' : 'We did not see you blink.', (lv==='n/a'?'no face seen':'no blink')+' at '+where+' · '+eyesNote()); return; }
+        big('Hold still…'); msg('', true);
+        var last=null;
+        for(var i=0; i<4 && !done; i++){
+          var R=await frames(vid, 2, 250); if(done) return;
+          if(!R.list.length){ await sleep(400); continue; }
+          var d=null; try{ d=await rpc('face_verify', { p_emp:id, p_emb:avg(R.list), p_kind:'start', p_snap:snap(R.last) }); }catch(e){}
+          if(done) return;
+          if(!d || !d.ok){ camLog(L+'_nocheck', 'the face service did not answer at '+where); alertAdmin('nocheck', null); fin('nocheck'); return; }
+          if(!d.enrolled){ fin('noref'); return; }
+          last=d;
+          if(d.verdict==='match'){
+            S.lastMatch=Date.now(); S.bad=0; S.unsure=0; S.fast=false; try{ if(W) W.idBad=false; }catch(x){}
+            camLog(L+'_face_ok', 'face matched at '+where+' (score '+d.score+')');
+            big(bio?'Welcome back':'It\'s you'); msg(bio?'Your break is over.':'Starting…', true); setTimeout(function(){ fin('ok'); }, 450); return;
+          }
+          if(d.verdict==='mismatch'){
+            fails++; alertAdmin('shift', d.score); camLog(L+'_refused', 'someone else at '+where+' (score '+d.score+') · try '+fails);
+            big('Not '+id); msg('This face does not match '+id+'. Only '+id+' can '+(bio?'end this break':'start this timer')+'.'); retry(true); return;
+          }
+          await sleep(300);
+        }
+        if(done) return;
+        failOnce('We could not confirm it is you. Face the camera with light on your face.', 'could not confirm '+id+' at '+where+(last?' (score '+last.score+')':' (no clear face)'));
+      }
+      run();
+    });
+  }
+  /* the bio-break return ("I'm back"): the same gate. 'ok' | 'nocam' | 'nocheck' end the break (the last two logged); false doesn't */
+  function bioBack(o){
+    var id=me(); if(!/^JMB\d{3}$/.test(id)) return Promise.resolve('ok');
+    return faceGate(id, { kind:'bio', title:(o && o.title) || 'I\'m back', sub:(o && o.sub) || 'Look at the camera and blink once to end your break. Only you can end it — moving the mouse does not count.' })
+      .then(function(r){ if(r==='noref'){ camLog('bio_back_noref', 'no approved face to compare with — break ended without a match'); return 'nocheck'; } return r; });
   }
   /* Nov 8 (Jeth: "Stop on doubt"): Start / Resume from home looks at the camera and needs a MATCH (score ≥ 0.60).
      Someone else → refused + the admin is told. Not sure after 4 tries → refused with what to do. The face check
@@ -36557,16 +37079,16 @@ var FACEID = (function(){
   function camState(){
     var W=null; try{ W=WCAM._S; }catch(e){} if(!W) return null;
     var run=false; try{ run=!!trkRunning; }catch(e){}
-    return { W:W, run:run, ok:run && W.need && W.st==='live' && W.video && W.video.videoWidth>0 && W.face===true };
+    return { W:W, run:run, ok:run && (W.need || W.soft) && W.st==='live' && W.video && W.video.videoWidth>0 && W.face===true };   // Dec 13: + the watch-only camera
   }
   async function shiftTick(){
     if(S.busy) return;
     var id=me(); if(!/^JMB\d{3}$/.test(id)) return;
     var c0=camState(); if(!c0) return; var W=c0.W;
-    if(!c0.run || !W.need){ S.bad=0; S.unsure=0; S.fast=false; S.lastMatch=0; if(W.idBad) W.idBad=false; return; }
+    if(!c0.run || !(W.need || W.soft)){ S.bad=0; S.unsure=0; S.fast=false; S.lastMatch=0; if(W.idBad) W.idBad=false; return; }
     if(!c0.ok || S.fail) return;
     var now=Date.now(); if(!S.lastMatch) S.lastMatch=now;   // the timer just started: its doubt clock starts here (Start already matched)
-    if(now-S.lastChk<(S.fast?FAST:EVERY)) return;
+    if(now-S.lastChk<(W.need ? (S.fast?FAST:EVERY) : (S.fast?15000:60000))) return;   // Dec 13: watch-only — every 60 s (15 s to confirm a mismatch)
     S.busy=true; S.lastChk=now;
     try{
       var st=await status();
@@ -36577,10 +37099,10 @@ var FACEID = (function(){
         if(e){
           var d=await rpc('face_verify', { p_emp:id, p_emb:e.map(r4), p_kind:'shift', p_snap:snap(c) });
           if(d && d.ok && d.enrolled){
-            if(d.verdict==='mismatch'){ S.bad++; S.fast=true; if(S.bad>=BAD_N && !W.idBad){ W.idWhy='other'; W.idBad=true; alertAdmin('shift', d.score); } }
+            if(d.verdict==='mismatch'){ S.bad++; S.fast=true; if(S.bad>=BAD_N && !W.idBad){ W.idWhy='other'; W.idBad=true; alertAdmin(W.need?'shift':'other', d.score); } }
             else if(d.verdict==='match'){ S.bad=0; S.unsure=0; S.fast=false; S.lastMatch=now; if(W.idBad && W.idWhy!=='live') W.idBad=false; }   // a missed quick check is only cleared by doing it
             else { S.unsure++; S.fast=true; if(S.unsure===10) camLog('face_unsure', 'not sure it is '+id+' for 10 checks in a row (score '+d.score+')');
-                   if(S.unsure>=DOUBT_N && now-S.lastMatch>=DOUBT_MS && !W.idBad){ W.idWhy='unsure'; W.idBad=true; alertAdmin('shift', d.score); } }
+                   if(W.need && S.unsure>=DOUBT_N && now-S.lastMatch>=DOUBT_MS && !W.idBad){ W.idWhy='unsure'; W.idBad=true; alertAdmin('shift', d.score); } }   // Dec 13: doubt alone is never a watch-only violation
           }
         }
       }
@@ -36592,8 +37114,8 @@ var FACEID = (function(){
     if(S.eyeBusy) return;
     var id=me(); if(!/^JMB\d{3}$/.test(id)) return;
     var c0=camState(); if(!c0) return; var W=c0.W;
-    if(!c0.ok || S.fail){ S.closedSince=0; if(W.sleepy) W.sleepy=false; return; }
-    var now=Date.now(); if(now-S.eyeAt<EYE_MS) return;
+    if(!c0.ok || S.fail){ S.closedSince=0; W.eyesSince=0; if(W.sleepy) W.sleepy=false; return; }
+    var now=Date.now(); if(now-S.eyeAt<(W.need?EYE_MS:3000)) return;   // Dec 13: watch-only — every 3 s
     S.eyeBusy=true; S.eyeAt=now;
     try{
       var h=await load(), r=await h.detect(frame(W.video), NO_DESC), f=r && r.face && r.face[0];
@@ -36602,8 +37124,8 @@ var FACEID = (function(){
         var closed=isClosed(ear);
         if(!closed){ S.ears.push(ear); if(S.ears.length>90) S.ears.shift(); }   // the "open" level is learned from open eyes only
         S.eyeN++; if(closed) S.eyeClosedN++; if(ear<S.eyeMin) S.eyeMin=ear;
-        if(closed){ if(!S.closedSince) S.closedSince=now; if(now-S.closedSince>=EYE_CLOSED_MS && !W.sleepy){ W.sleepy=true; alertAdmin('eyes', Math.round(ear*100)/100); } }
-        else { S.closedSince=0; if(W.sleepy) W.sleepy=false; }
+        if(closed){ if(!S.closedSince) S.closedSince=now; W.eyesSince=S.closedSince; if(W.need && now-S.closedSince>=EYE_CLOSED_MS && !W.sleepy){ W.sleepy=true; alertAdmin('eyes', Math.round(ear*100)/100); } }   // Dec 13: the watch-only camera reads eyesSince (60 s), never sleepy
+        else { S.closedSince=0; W.eyesSince=0; if(W.sleepy) W.sleepy=false; }
         if(now-S.eyeLog>=15*60*1000 && S.eyeN>=30){   // for tuning: what "open" and "closed" look like on real webcams
           S.eyeLog=now; camLog('eye_stats', 'open '+openLevel().toFixed(2)+' · lowest '+S.eyeMin.toFixed(2)+' · closed '+S.eyeClosedN+'/'+S.eyeN+' checks');
           S.eyeN=0; S.eyeClosedN=0; S.eyeMin=1;
@@ -36686,7 +37208,8 @@ var FACEID = (function(){
     });
   }
 
-  return { allowWork:allowWork, register:register, loginGate:loginGate, status:status, load:load, earOf:earOf, _S:S, scanFlow:scanFlow, _v2:{ guided:guided, eyesStep:eyesStep, turnStep:turnStep, liveTick:liveTick, enroll:enroll },
+  return { allowWork:allowWork, register:register, loginGate:loginGate, status:status, load:load, earOf:earOf, _S:S, scanFlow:scanFlow, faceGate:faceGate, bioBack:bioBack, log:camLog, alert:alertAdmin, chime:chime, bioOverLog:bioOverLog,
+    _v3:{ guided3:guided3, enroll3:enroll3, gate3:gate3, pose3:pose3, closedThr:closedThr, blinkThr:blinkThr, isClosed:isClosed, detectR:detectR, calLoad:calLoad, POSES3:POSES3, DUE:FACE3D_DUE }, _v2:{ guided:guided, eyesStep:eyesStep, turnStep:turnStep, liveTick:liveTick, enroll:enroll },
     _h:{ modal:modal, close:close, msg:msg, openCam:openCam, frame:frame, snap:snap, avg:avg, rpc:rpc, me:me, sleep:sleep, WITH_DESC:WITH_DESC } };
 })();
 </script>
@@ -36719,7 +37242,9 @@ var FIDCARD=(function(){
     var c=document.getElementById('fid-card'); if(!c) return;
     var chip='Not registered', cls='no', txt='Register your face so the portal can recognise you when you sign in and when you work from home. It takes about 15 seconds.', btn='Register my face';
     if(d && d.ok){
-      if(d.waiting){ chip='Waiting for approval'; cls='wait'; txt='Your new face scan is waiting for your admin. Your current face keeps working until then.'; btn='Scan again'; }
+      if(d.waiting){ chip='Waiting for approval'; cls='wait'; txt='Your new '+((+d.waiting_v||0)>=3?'3D ':'')+'face scan is waiting for your admin. Your current face keeps working until then.'; btn='Scan again'; }
+      else if(d.status==='approved' && d.needs_scan3){ chip='New 3D scan'; cls='wait'; txt='Do the new 3D face scan once: about 40 seconds (straight, left, right, chin up and down, closer, eyes closed for 2 seconds). The face checks get more accurate. Needed from December 17.'; btn='Start the 3D scan'; }
+      else if(d.status==='approved' && (+d.scan_v||0)>=3){ chip='Registered · 3D'; cls='ok'; txt='Your 3D face scan is active'+(d.samples?' ('+d.samples+' looks of you on file)':'')+'. Got a new laptop or webcam? Scan again.'; btn='Scan again'; }
       else if(d.status==='approved' && d.needs_scan){ chip='Scan needed'; cls='wait'; txt='Do the new face scan once (about 20 seconds: straight, left, right, eyes closed and open). Until then you can\'t start your timer from home.'; btn='Start the scan'; }
       else if(d.status==='approved' && (/admin/i.test(d.by||'') || d.guided)){ chip='Registered'; cls='ok'; txt='Approved by your admin'+(d.samples?'. The portal has also learned '+d.samples+' more look'+(d.samples>1?'s':'')+' of you from your sign-ins.':'.')+' Got a new laptop or webcam? Register again.'; btn='Register again'; }
       else if(d.status==='approved'){ chip='Saved at sign-in'; cls='wait'; txt='Your face was saved from a quick scan when you signed in on '+E(when(d.saved_at))+'. Register properly here for better accuracy. Your admin approves it.'; btn='Register my face'; }
@@ -36745,9 +37270,24 @@ var FIDCARD=(function(){
   }
   function scan(){   // Nov 9 (v2): one scan box for everything — FACEID.scanFlow
     if(S.busy) return; S.busy=true;
-    return FACEID.scanFlow({ title:'Register your face' }).then(function(r){ S.busy=false; refresh(); return r; });
+    return FACEID.scanFlow({ title:'3D face scan' }).then(function(r){ S.busy=false; refresh(); return r; });
   }
-  return { refresh:refresh, scan:scan };
+  /* Dec 13: every VA is asked once for the 3D scan — a small card on any tab until it is done ("Later" = tomorrow) */
+  var NUD={ at:0 };
+  async function nudge(){
+    var id=X.me(); if(!/^JMB\d{3}$/.test(id) || !document.body || !document.body.classList.contains('app-authed')) return;
+    if(document.getElementById('fid-modal') || document.getElementById('fid3-nudge') || document.getElementById('bio-over')) return;
+    var today=new Date().toISOString().slice(0,10); try{ if(localStorage.getItem('fid3_nudge_'+id)===today) return; }catch(e){}
+    if(Date.now()-NUD.at<10*60000) return; NUD.at=Date.now();
+    var d=null; try{ d=await X.rpc('face_status', { p_emp:id }); }catch(e){} if(!d || !d.ok || !d.needs_scan3) return;
+    var due=Date.now()>=Date.parse('2026-12-16T23:59:00+08:00'), c=document.createElement('div'); c.id='fid3-nudge';
+    c.innerHTML='<b>New 3D face scan</b><p>About 40 seconds, once. Your face checks get more accurate'+(due?', and it is now needed before your timer.':'. Needed from December 17.')+'</p><div><button type="button" data-a="go">Scan now</button><button type="button" data-a="later">Later</button></div>';
+    c.onclick=function(ev){ var b=ev.target && ev.target.closest && ev.target.closest('button[data-a]'); if(!b) return; c.remove();
+      if(b.getAttribute('data-a')==='go') scan(); else { try{ localStorage.setItem('fid3_nudge_'+id, today); }catch(e){} } };
+    document.body.appendChild(c);
+  }
+  setInterval(function(){ try{ nudge(); }catch(e){} }, 20000);
+  return { refresh:refresh, scan:scan, nudge:nudge };
 })();
 </script>
 <!-- JMB FACE ID CARD · END -->
@@ -40976,7 +41516,9 @@ html body.jp.jp.jp.jp.jp.jp-night.app-authed #dashboard-hero .hsc-cat em{ color:
 
   /* Dec 12 (Jeth): "on which category they are lowest and which category they are highest, so they can push themselves, and on
      their highest they can keep it" — from the VA's own latest month-to-date scorecard point. */
-  var CAT = { p:'Productivity', q:'Quality (QA)', a:'Attendance', d:'Conduct', act:'Activity' };
+  /* Dec 13 (Jeth): Activity is no longer on the scorecard — never named or shown here. Innovation is announced at the monthly
+     meeting: it is not one of these chips, and if it ever were, it would show its name only, never a number. */
+  var CAT = { p:'Productivity', q:'Quality (QA)', a:'Attendance', d:'Conduct' }, NOFIG = { i:1, inno:1, innovation:1 };
   function cats(pt){
     if (!pt || typeof pt !== 'object') return '';
     var L = Object.keys(CAT).filter(function(k){ return pt[k] != null && !isNaN(+pt[k]); }).map(function(k){ return { k:k, v:+pt[k] }; });
@@ -40984,8 +41526,9 @@ html body.jp.jp.jp.jp.jp.jp-night.app-authed #dashboard-hero .hsc-cat em{ color:
     var hi = L.slice().sort(function(a,b){ return b.v - a.v; })[0], lo = L.slice().sort(function(a,b){ return a.v - b.v; })[0];
     var f = function(v){ return (Math.round(v * 10) / 10).toString(); };
     if (hi.v - lo.v < 0.5) return '<div class="hsc-cat"><span class="up"><i></i><small>All categories</small><b>even</b><em>' + f(hi.v) + '</em></span></div>';
-    return '<div class="hsc-cat"><span class="up" title="Your highest category this month — keep it"><i></i><small>Strongest · keep it</small><b>' + esc(CAT[hi.k]) + '</b><em>' + f(hi.v) + '</em></span>' +
-           '<span class="dn" title="Your lowest category this month — push here"><i></i><small>Lowest · push here</small><b>' + esc(CAT[lo.k]) + '</b><em>' + f(lo.v) + '</em></span></div>';
+    var fig = function(x){ return NOFIG[x.k] ? '' : '<em>' + f(x.v) + '</em>'; };
+    return '<div class="hsc-cat"><span class="up" title="Your highest category this month — keep it"><i></i><small>Strongest · keep it</small><b>' + esc(CAT[hi.k]) + '</b>' + fig(hi) + '</span>' +
+           '<span class="dn" title="Your lowest category this month — push here"><i></i><small>Lowest · push here</small><b>' + esc(CAT[lo.k]) + '</b>' + fig(lo) + '</span></div>';
   }
   function html(d){
     var owner = OWNER.test(me()), mon = MON[(+String(d.month || month()).split('-')[1] || 1) - 1];
