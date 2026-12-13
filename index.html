@@ -4668,7 +4668,7 @@ html.hw-fx .hw-spider{ animation:hwSpider 5.6s ease-in-out infinite; }
    look (Polaroid photo + Christmas). LENS_ALL=true turns it on for everyone. ?lens=1 / ?lens=0 force it on one browser.
    Before sign-in it remembers whether the last account on this browser was the owner (lens_owner). */
 (function(){
-  var LENS_ALL=false, OWN=/^(JMBEAST|ADMIN)$/;
+  var LENS_ALL=true, OWN=/^(JMBEAST|ADMIN)$/;   /* Dec 13: rolled out to every VA (Jeth: "push it now") */
   function lsg(k){ try{ return localStorage.getItem(k); }catch(e){ return null; } }
   function lss(k,v){ try{ if(v==null) localStorage.removeItem(k); else localStorage.setItem(k,v); }catch(e){} }
   try{ var q=location.search||''; if(/[?&]lens=1\b/.test(q)) lss('lens_force','1'); if(/[?&]lens=0\b/.test(q)) lss('lens_force','0'); }catch(e){}
@@ -5520,7 +5520,7 @@ try{ if (sessionStorage.getItem('emp_data')) document.body.classList.add('app-au
           <div>
             <b style="font-size:13.5px;color:var(--text-1);">Your Career Graph is on your hero card</b>
             <p style="font-size:12.5px;color:var(--text-2);margin:3px 0 0;line-height:1.55;">Under your name: your final score for each month, in color — <b style="color:#a855f7;">purple 95+</b>, <b style="color:#22c55e;">green 90–94</b>, <b style="color:#eab308;">yellow 80–89</b>, <b style="color:#ef4444;">red ≤79</b>.</p>
-            <p style="font-size:12.5px;color:var(--text-2);margin:6px 0 0;line-height:1.55;"><b>Why it matters:</b> one <b style="color:#a855f7;">purple month</b> — or <b style="color:#22c55e;">three green months in a row</b> — earns you a <b>salary increase or career-level promotion</b>. The graph tracks your progress automatically.</p>
+            <p style="font-size:12.5px;color:var(--text-2);margin:6px 0 0;line-height:1.55;"><b>Promotions:</b> your rank in each month’s final ranking and perfect attendance earn <b>promotion points</b>. The Promotion box on your dashboard shows how many you have and how many you need for the next level.</p>
           </div>
         </div>
         <div style="display:flex;gap:11px;margin:14px 0 0;">
@@ -8381,12 +8381,14 @@ async function loadScoreGraph(){
   // 3 CONSECUTIVE green months (90.0–94.99) = equivalent to 1 purple.
   // A red/yellow/missing month breaks a green streak; months already used by an award don't recount.
   var awardIx = {}, awards = [], gStreak = 0;
+  var _PROMO_RETIRED = true;   /* Dec 13 (Jeth): the 95+ / three-90+ rule is retired — promotions come from promotion points */
   vals.forEach(function(v, ix){
     if (v == null) { gStreak = 0; return; }
     if (v >= 95) { awards.push({ ix: ix, type: 'purple' }); awardIx[ix] = 'purple'; gStreak = 0; }
     else if (v >= 90) { gStreak++; if (gStreak === 3) { awards.push({ ix: ix, type: 'greens' }); awardIx[ix] = 'greens'; awardIx[ix-1] = 'greens'; awardIx[ix-2] = 'greens'; gStreak = 0; } }
     else gStreak = 0;
   });
+    if (_PROMO_RETIRED) { awardIx = {}; awards = []; gStreak = 0; }
   host.innerHTML = months.map(function(mo, ix){
     var v = vals[ix];
     var label = new Date(mo.y, mo.m, 1).toLocaleDateString('en-US', { month: 'short' });
@@ -8432,7 +8434,7 @@ async function loadScoreGraph(){
         '<span style="color:var(--text-3);">' + (3 - gStreak) + ' more — or one 95+ month — earns a salary increase or promotion.</span></span>';
     } else {
       html = '<span style="display:inline-block;border-left:2px solid rgba(127,127,127,.35);padding-left:8px;">' +
-        '<span style="color:var(--text-3);">Score <b style="color:#a855f7;">95+</b> in a month, or <b style="color:#22c55e;">90+</b> three months running, to earn a salary increase or career-level promotion.</span></span>';
+        '<span style="color:var(--text-3);">Promotions now come from <b>promotion points</b>: your rank in each month’s final ranking and perfect attendance add points. See the Promotion box on your dashboard.</span></span>';
     }
     foot.innerHTML = html;
   })();
@@ -27449,7 +27451,7 @@ async function wfhSubmit(btn){
    hard-refresh — "I uploaded it twice and nothing changed." Now every open tab checks the
    server every 10 minutes; when a new build is detected it reloads itself — immediately if
    no task timer is running, or the moment the timer stops (never mid-task). */
-var PORTAL_BUILD='2026-12-13-D';
+var PORTAL_BUILD='2026-12-13-E';
 (function(){
   var pending=false;
   setInterval(function(){
@@ -34965,6 +34967,16 @@ var TA=(function(){
    this browser; a VA who was offline during the update sees it on their next sign-in. Add an entry here (newest
    first) with every build that changes something a VA will notice. */
 var PORTAL_NOTES=[
+  { build:'2026-12-13-E', version:'2026.12.13e', date:'December 13, 2026',
+    summary:'A new look, and promotion points.',
+    items:[
+      'Your photo on the dashboard now sits inside a camera lens. The small light on the lens says Live while your work camera is on, and Off when it is off.',
+      'The top bar shows your camera too: Camera on, Camera off or Camera pass.',
+      'New Promotion box on your dashboard: your points toward the next career level. Tap it to see how you earned them.',
+      'Points come from each month’s final ranking: Rank 1 is 8, Ranks 2 to 3 are 6, Ranks 4 to 5 are 5, Ranks 6 to 10 are 3, Ranks 11 to 15 are 2. Perfect attendance for the month adds 1. Conduct of 25 or lower takes away 2.',
+      'Points needed: CL13 to CL12 is 10, CL12 to CL11 is 30, CL11 to CL10 is 60, CL10 to CL9 is 90. Points count from September and start again after a promotion.',
+      'The Christmas decorations are off.'
+    ] },
   { build:'2026-12-13-D', version:'2026.12.13d', date:'December 13, 2026',
     summary:'Bio breaks at 9:30 and 11 are back.',
     items:[
@@ -42017,6 +42029,186 @@ html body.jmb-lite #dashboard-hero .lz-tk, html body.jmb-lite #dashboard-hero .l
   window.heroMeStyle=function(look){ if(base) base.apply(this, arguments); try{ tick(true); }catch(e){} };
   function boot(){ try{ tick(true); }catch(e){} setInterval(function(){ if(!document.hidden) tick(false); }, 2000); }
   if(document.readyState==='loading') document.addEventListener('DOMContentLoaded', boot); else boot();
+})();
+</script>
+<style id="hme-promo-css">
+/* ═══ PROMOTION PROGRESS (Dec 13, Jeth: "a third box … promotion points or the promotion progress … if they are about to get
+   promoted … from CL12 to CL11 … points coming from their rankings every month … also … perfect attendance") — the third tile
+   beside This cutoff and Attendance. Tap it for the breakdown. Points and thresholds come from the server (PROMO rules). ═══ */
+#dashboard-hero .hstat.hpromo{ display:none; }
+html body.jp.jp.jp.jp.app-authed #dashboard-hero .hstat.hpromo{ display:flex !important; position:relative; cursor:pointer; outline:none;
+  --jp-c:var(--la-c); --jp-cm:var(--la-m); --jp-cl:var(--la-l); --jp-cd:var(--la-d); }
+html body.jp.jp.jp.jp.app-authed #dashboard-hero .hstat.hpromo:focus-visible{ box-shadow:0 0 0 3px rgba(169,155,219,.45) !important; }
+html body.jp.jp.jp.jp.app-authed #dashboard-hero .hstat.hpromo .hstat-v small{ font-size:.58em; font-weight:700; opacity:.55; margin-left:2px; letter-spacing:0; }
+html body.jp.jp.jp.jp.app-authed #dashboard-hero .hstat.hpromo .hpromo-bar{ position:absolute; left:14px; right:14px; bottom:9px; height:4px; border-radius:99px; background:rgba(91,64,56,.08); overflow:hidden; }
+html body.jp.jp.jp.jp.app-authed #dashboard-hero .hstat.hpromo .hpromo-bar > i{ position:absolute; left:0; top:0; bottom:0; width:0; border-radius:inherit;
+  background:linear-gradient(90deg, #C3B6EA, #9C88D8); transition:width 1s cubic-bezier(.2,.8,.2,1); }
+html body.jp.jp.jp.jp.app-authed #dashboard-hero .hstat.hpromo.ready .hpromo-bar > i{ background:linear-gradient(90deg, #7AB88B, #5DA87C); }
+html body.jp.jp.jp.jp.app-authed #dashboard-hero .hstat.hpromo.ready .hstat-l{ color:#3E6B4C !important; font-weight:800; }
+html body.jp.jp.jp.jp.jp-night.app-authed #dashboard-hero .hstat.hpromo .hpromo-bar{ background:rgba(244,230,222,.12); }
+/* the breakdown */
+#promo-modal{ position:fixed; inset:0; z-index:9000; display:none; align-items:center; justify-content:center; padding:18px; background:rgba(40,28,34,.42); backdrop-filter:blur(3px); }
+#promo-modal.open{ display:flex; }
+#promo-modal .pm-box{ width:440px; max-width:100%; max-height:88vh; overflow:auto; border-radius:22px; background:#FFFFFF; color:#4A332C; padding:22px 22px 18px;
+  box-shadow:0 30px 70px -30px rgba(40,24,30,.6); font-family:var(--jp-font,inherit); animation:pmIn .35s cubic-bezier(.2,.9,.2,1); }
+@keyframes pmIn{ from{ transform:translateY(10px) scale(.98); } to{ transform:none; } }
+#promo-modal .pm-x{ float:right; border:0; background:#F4EEEC; color:#7A615A; width:30px; height:30px; border-radius:50%; font:700 15px/1 inherit; cursor:pointer; }
+#promo-modal .pm-k{ font:800 10.5px/1 inherit; letter-spacing:.14em; text-transform:uppercase; color:#9C88D8; }
+#promo-modal .pm-t{ font-weight:850 !important; font-size:21px !important; line-height:1.2 !important; margin:6px 0 14px; letter-spacing:-.01em; color:#4A332C; }
+#promo-modal .pm-path{ display:flex; align-items:center; gap:10px; margin-bottom:14px; }
+#promo-modal .pm-cl{ flex:1; min-width:0; padding:10px 12px; border-radius:14px; background:#F7F3F1; }
+#promo-modal .pm-cl.next{ background:#F4F1FC; box-shadow:inset 0 0 0 1.5px #DCD3F0; }
+#promo-modal .pm-cl b{ display:block; font-weight:850 !important; font-size:15px !important; line-height:1 !important; color:#5B4038; }
+#promo-modal .pm-cl span{ display:block; margin-top:4px; font:650 11.5px/1.25 inherit; color:#8C6F66; }
+#promo-modal .pm-arrow{ flex:none; color:#B9A9E3; font:800 18px/1 inherit; }
+#promo-modal .pm-meter{ position:relative; height:12px; border-radius:99px; background:#EFE8E5; overflow:hidden; }
+#promo-modal .pm-meter > i{ position:absolute; left:0; top:0; bottom:0; border-radius:inherit; background:linear-gradient(90deg,#C3B6EA,#9C88D8); }
+#promo-modal .pm-meter.ready > i{ background:linear-gradient(90deg,#93C3A0,#5DA87C); }
+#promo-modal .pm-nums{ display:flex; justify-content:space-between; margin:7px 0 16px; font:700 12px/1.3 inherit; color:#8C6F66; }
+#promo-modal .pm-nums b{ color:#5B4038; font-weight:850; }
+#promo-modal .pm-h{ font:800 11px/1 inherit; letter-spacing:.1em; text-transform:uppercase; color:#A08A82; margin:6px 0 8px; }
+#promo-modal .pm-row{ display:flex; align-items:center; gap:10px; padding:9px 0; border-top:1px solid #F1EAE7; font:650 13px/1.3 inherit; }
+#promo-modal .pm-row:first-of-type{ border-top:0; }
+#promo-modal .pm-row .m{ flex:none; width:64px; color:#A08A82; font-weight:750; }
+#promo-modal .pm-row .w{ flex:1; min-width:0; color:#5B4038; }
+#promo-modal .pm-row .p{ flex:none; font-weight:850; color:#5B4A8C; }
+#promo-modal .pm-row .p.z{ color:#B4A19A; font-weight:700; }
+#promo-modal .pm-empty{ padding:10px 0; color:#8C6F66; font:600 13px/1.45 inherit; }
+#promo-modal .pm-rules{ margin-top:14px; padding:12px 14px; border-radius:14px; background:#FBF8F6; font:600 12.5px/1.55 inherit; color:#7A615A; }
+#promo-modal .pm-rules table{ width:100%; border-collapse:collapse; margin-top:4px; }
+#promo-modal .pm-rules td{ padding:3px 0; }
+#promo-modal .pm-rules td:last-child{ text-align:right; font-weight:850; color:#5B4A8C; }
+#promo-modal .pm-foot{ margin-top:12px; font:600 11.5px/1.45 inherit; color:#A08A82; }
+html body.jp-night #promo-modal .pm-box{ background:#2A2128; color:#F4E6DE; }
+html body.jp-night #promo-modal .pm-cl{ background:#352A32; } html body.jp-night #promo-modal .pm-cl.next{ background:#3A3248; box-shadow:inset 0 0 0 1.5px #5B4A8C; }
+html body.jp-night #promo-modal .pm-cl b, html body.jp-night #promo-modal .pm-row .w, html body.jp-night #promo-modal .pm-nums b{ color:#F4E6DE; }
+html body.jp-night #promo-modal .pm-rules{ background:#332830; color:#D9C7C0; } html body.jp-night #promo-modal .pm-row{ border-top-color:rgba(244,230,222,.08); }
+html body.jp-night #promo-modal .pm-t{ color:#F4E6DE !important; } html body.jp-night #promo-modal .pm-row .p, html body.jp-night #promo-modal .pm-rules td:last-child{ color:#C9BBF2; }
+html body.jp-night #promo-modal .pm-meter{ background:rgba(244,230,222,.1); } html body.jp-night #promo-modal .pm-x{ background:#3A2E36; color:#D9C7C0; }
+@media (prefers-reduced-motion:reduce){ #promo-modal .pm-box{ animation:none; } #dashboard-hero .hstat.hpromo .hpromo-bar > i{ transition:none; } }
+/* owner: the whole team */
+#promo-modal .pm-team{ margin-top:4px; }
+#promo-modal .pm-va{ display:grid; grid-template-columns:minmax(0,1fr) 64px 92px; align-items:center; gap:10px; padding:9px 4px; border-top:1px solid #F1EAE7; cursor:pointer; border-radius:10px; }
+#promo-modal .pm-va:hover{ background:#FBF8F6; }
+#promo-modal .pm-va b{ display:block; font-weight:800 !important; font-size:13px !important; color:#4A332C; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#promo-modal .pm-va span{ display:block; font-size:11.5px; color:#A08A82; font-weight:650; }
+#promo-modal .pm-va .n{ text-align:right; font-weight:850; color:#5B4A8C; font-size:13px; }
+#promo-modal .pm-va .bar{ height:6px; border-radius:99px; background:#EFE8E5; overflow:hidden; }
+#promo-modal .pm-va .bar i{ display:block; height:100%; border-radius:inherit; background:linear-gradient(90deg,#C3B6EA,#9C88D8); }
+#promo-modal .pm-va.ready .bar i{ background:linear-gradient(90deg,#93C3A0,#5DA87C); }
+#promo-modal .pm-va.ready .n{ color:#3E6B4C; }
+#promo-modal .pm-back{ border:0; background:none; color:#9C88D8; font-weight:800; font-size:12.5px; cursor:pointer; padding:0; margin-bottom:6px; }
+html body.jp-night #promo-modal .pm-va b{ color:#F4E6DE; } html body.jp-night #promo-modal .pm-va:hover{ background:#332830; } html body.jp-night #promo-modal .pm-va{ border-top-color:rgba(244,230,222,.08); }
+</style>
+<script id="hme-promo-js">
+/* PROMOTION PROGRESS (Dec 13) — the third box on the dashboard card. Data: GET action=promo_me (session-checked, backend 13d).
+   A VA sees their own points to the next career level and how they earned them (their band, never the exact rank).
+   The owner sees how many VAs are ready, and the whole team in the breakdown (tap a name for their months).
+   PROMO_ALL=false: only the owner accounts see the box while Jeth checks the numbers; true = every VA. */
+(function(){
+  var PROMO_ALL=true;   /* Dec 13: every VA (Jeth: "push it now … and then the promotion points") */
+  var CL = [['CL13','Trainee'],['CL12','Junior Staff'],['CL11','Staff / Specialist'],['CL10','Senior Staff / Senior Specialist'],['CL9','Team Lead'],['CL8','Manager'],['CL7','Director / Executive']];
+  var MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  var OWNER=/^(JMBEAST|ADMIN)$/;
+  function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+  function clIx(c){ c=String(c||'').toUpperCase().replace(/\s/g,''); for(var i=0;i<CL.length;i++) if(CL[i][0]===c) return i; return -1; }
+  function clName(c){ var i=clIx(c); return i>=0?CL[i][1]:''; }
+  function mLbl(m){ var p=String(m||'').split('-'); return (MON[(+p[1]||1)-1]||'')+' '+(p[0]||''); }
+  function num(v){ v=Math.round((+v||0)*10)/10; return (v>0?'+':'')+v; }
+  function me(){ try{ return String((window._currentEmpData||{}).employee_id||'').toUpperCase(); }catch(e){ return ''; } }
+  function allowed(){ var id=me(); if(!id) return false; return PROMO_ALL || OWNER.test(id) || (function(){ try{ return localStorage.getItem('promo_force')==='1'; }catch(e){ return false; } })(); }
+  var ICON='<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4v-5h4v-5h4V5h4"/><path d="M14 5h6v6"/></svg>';
+  var D=null, VIEW=null;
+  function tile(){
+    var box=document.getElementById('hero-stats'); if(!box) return null;
+    var t=document.getElementById('hero-promo');
+    if(!t){ t=document.createElement('div'); t.className='hstat hpromo'; t.id='hero-promo'; t.setAttribute('role','button'); t.setAttribute('tabindex','0'); t.title='Promotion progress';
+      t.innerHTML='<span class="hstat-ic">'+ICON+'</span><span class="hstat-tx"><b class="hstat-v" id="hero-st-promo">—</b><span class="hstat-l" id="hero-st-promo-l">Promotion</span></span><i class="hpromo-bar"><i></i></i>';
+      t.addEventListener('click', function(){ open(null); }); t.addEventListener('keydown', function(e){ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); open(null); } });
+      box.appendChild(t); }
+    return t;
+  }
+  window.promoRender=function(d){
+    D=d||null; var t=tile(); if(!t) return;
+    var v=document.getElementById('hero-st-promo'), l=document.getElementById('hero-st-promo-l'), bar=t.querySelector('.hpromo-bar > i');
+    t.classList.remove('ready');
+    if(!D){ v.textContent='—'; l.textContent='Promotion'; bar.style.width='0'; return; }
+    if(D.owner){ var team=D.team||[], rd=team.filter(function(x){ return x.ready; }).length;
+      v.innerHTML=esc(rd)+'<small>/ '+esc(team.length)+'</small>'; l.textContent='Ready for promotion';
+      t.classList.toggle('ready', rd>0); requestAnimationFrame(function(){ bar.style.width=(team.length?Math.round(rd/team.length*100):0)+'%'; }); return; }
+    var pts=Math.max(0,+D.points||0), need=+D.need||0, nxt=D.next||'';
+    if(!nxt || !need){ v.textContent=pts; l.textContent='Promotion points'; bar.style.width='0'; return; }
+    var ready=pts>=need;
+    v.innerHTML=esc(pts)+'<small>/ '+esc(need)+'</small>';
+    l.textContent= ready ? 'Ready for '+nxt : 'Points to '+nxt;
+    t.classList.toggle('ready', ready);
+    requestAnimationFrame(function(){ bar.style.width=Math.min(100, Math.round(pts/need*100))+'%'; });
+  };
+  function rulesHtml(R){
+    if(!R) return ''; var tr='', prev=0;
+    (R.rank||[]).forEach(function(x){ var lo=prev+1, hi=x[0]; tr+='<tr><td>'+(lo===hi?'Rank '+hi:'Ranks '+lo+'–'+hi)+' in the month’s final ranking</td><td>+'+esc(x[1])+'</td></tr>'; prev=hi; });
+    if(R.perfect) tr+='<tr><td>Perfect attendance for the month</td><td>+'+esc(R.perfect)+'</td></tr>';
+    if(R.conduct_pen) tr+='<tr><td>Conduct '+esc(R.conduct_low)+' or lower ('+esc(Math.round((+R.conduct_low||0)/10*10)/10)+' of its 10 points left)</td><td>'+esc(R.conduct_pen)+'</td></tr>';
+    var nd=R.need||{}, nl=Object.keys(nd).map(function(k){ var i=clIx(k); return (i>=0 && i<CL.length-1) ? k+' → '+CL[i+1][0]+': '+nd[k] : ''; }).filter(Boolean).join(' · ');
+    return '<div class="pm-rules"><b>How points work</b><table>'+tr+'</table>'+(nl?'<div style="margin-top:8px">Points needed: '+esc(nl)+'</div>':'')+'</div>';
+  }
+  function histRows(H){
+    return (H||[]).slice().sort(function(a,b){ return String(b.month).localeCompare(String(a.month)); }).map(function(h){
+      var lab=h.band || (h.rank ? 'Rank '+h.rank : 'Monthly ranking'), out='';
+      out+='<div class="pm-row"><span class="m">'+esc(mLbl(h.month))+'</span><span class="w">'+esc(lab)+(h.tier?' · '+esc(h.tier):'')+'</span><span class="p'+(+h.rank_pts?'':' z')+'">'+esc(num(h.rank_pts))+'</span></div>';
+      if(h.perfect) out+='<div class="pm-row"><span class="m">'+esc(mLbl(h.month))+'</span><span class="w">Perfect attendance</span><span class="p">'+esc(num(h.att_pts))+'</span></div>';
+      if(h.low_conduct) out+='<div class="pm-row"><span class="m">'+esc(mLbl(h.month))+'</span><span class="w">Conduct too low</span><span class="p" style="color:#B5524B">'+esc(num(h.conduct_pts))+'</span></div>';
+      return out; }).join('');
+  }
+  function personHtml(P, R, back){
+    var cl=String(P.cl||''), nxt=P.next||'', pts=Math.max(0,+P.points||0), need=+P.need||0, ready=!!(need && pts>=need), pct=need?Math.min(100,Math.round(pts/need*100)):0;
+    var title= !nxt ? 'Top career level.' : (!need ? esc(pts)+' promotion points.' : (ready ? (back?esc(P.name||'')+' has':'You have')+' the points for '+esc(nxt)+'.' : esc(Math.round((need-pts)*10)/10)+' more points to '+esc(nxt)+'.'));
+    return (back?'<button class="pm-back" data-back="1">← Team</button>':'')+
+      '<div class="pm-k">Promotion progress'+(back?' · '+esc(P.name||P.employee_id||''):'')+'</div><div class="pm-t">'+title+'</div>'+
+      '<div class="pm-path"><div class="pm-cl"><b>'+esc(cl||'—')+'</b><span>'+esc(clName(cl))+'</span></div>'+(nxt?'<span class="pm-arrow">→</span><div class="pm-cl next"><b>'+esc(nxt)+'</b><span>'+esc(clName(nxt))+'</span></div>':'')+'</div>'+
+      (nxt && need ? '<div class="pm-meter'+(ready?' ready':'')+'"><i style="width:'+pct+'%"></i></div><div class="pm-nums"><span><b>'+esc(pts)+'</b> points</span><span>'+esc(need)+' needed</span></div>' : '')+
+      '<div class="pm-h">How '+(back?'they':'you')+' earned them</div>'+(histRows(P.history)||'<div class="pm-empty">No points yet. Points are added when each month’s ranking is final.</div>')+
+      rulesHtml(R)+
+      '<div class="pm-foot">'+(ready?'The points are there. Management confirms every promotion.':'Points are added once each month’s ranking is final. They start again from 0 after a promotion.')+'</div>';
+  }
+  function teamHtml(T, R){
+    var team=T.team||[], rd=team.filter(function(x){ return x.ready; }).length;
+    var rows=team.map(function(x, i){ var pct=x.need?Math.min(100,Math.round(x.points/x.need*100)):0;
+      return '<div class="pm-va'+(x.ready?' ready':'')+'" data-i="'+i+'"><div><b>'+esc(x.name)+'</b><span>'+esc(x.employee_id)+' · '+esc(x.cl)+(x.next?' → '+esc(x.next):'')+'</span></div>'+
+        '<div class="n">'+esc(x.points)+(x.need?' / '+esc(x.need):'')+'</div><div class="bar"><i style="width:'+pct+'%"></i></div></div>'; }).join('');
+    return '<div class="pm-k">Promotion progress · team</div><div class="pm-t">'+(rd ? esc(rd)+(rd===1?' VA has':' VAs have')+' the points for a promotion.' : 'Nobody has the points yet.')+'</div>'+
+      '<div class="pm-h">Everyone ('+esc(team.length)+') · tap a name</div><div class="pm-team">'+(rows||'<div class="pm-empty">No VAs with a career level.</div>')+'</div>'+rulesHtml(R)+
+      '<div class="pm-foot">Only you see this list. Counted months: '+esc((T.months||[]).map(mLbl).join(', ')||'none yet')+'.</div>';
+  }
+  function open(view){
+    if(!D) return; VIEW=view;
+    var m=document.getElementById('promo-modal');
+    if(!m){ m=document.createElement('div'); m.id='promo-modal'; m.setAttribute('role','dialog'); m.setAttribute('aria-modal','true');
+      m.addEventListener('click', function(e){
+        if(e.target===m || e.target.closest('.pm-x')){ m.classList.remove('open'); return; }
+        if(e.target.closest('.pm-back')){ open(null); return; }
+        var r=e.target.closest('.pm-va'); if(r && D && D.owner){ open(+r.getAttribute('data-i')); } });
+      document.addEventListener('keydown', function(e){ if(e.key==='Escape') m.classList.remove('open'); });
+      document.body.appendChild(m); }
+    var body = D.owner ? (VIEW==null ? teamHtml(D, D.rules) : personHtml(D.team[VIEW]||{}, D.rules, true)) : personHtml(D, D.rules, false);
+    m.innerHTML='<div class="pm-box"><button class="pm-x" aria-label="Close">×</button>'+body+'</div>';
+    m.classList.add('open');
+  }
+  /* load once signed in, then every 30 minutes */
+  var busy=false, at=0, who='';
+  function load(force){
+    if(typeof APPS_SCRIPT_URL==='undefined' || busy) return;
+    var id=me(); if(!id || !allowed()) return;
+    if(!force && who===id && Date.now()-at<30*60000) return;
+    busy=true; who=id; at=Date.now();
+    fetch(APPS_SCRIPT_URL+'?action=promo_me&employee_id='+encodeURIComponent(id)+'&_='+Date.now())
+      .then(function(r){ return r.json(); })
+      .then(function(d){ if(d && d.ok) window.promoRender(d); else at=Date.now()-25*60000; })
+      .catch(function(){ at=Date.now()-25*60000; })
+      .then(function(){ busy=false; });
+  }
+  window.promoLoad=load;
+  setInterval(function(){ try{ if(document.body.classList.contains('app-authed') && !document.hidden) load(false); }catch(e){} }, 5000);
 })();
 </script>
 <style id="hsc-css">
