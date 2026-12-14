@@ -27451,7 +27451,7 @@ async function wfhSubmit(btn){
    hard-refresh — "I uploaded it twice and nothing changed." Now every open tab checks the
    server every 10 minutes; when a new build is detected it reloads itself — immediately if
    no task timer is running, or the moment the timer stops (never mid-task). */
-var PORTAL_BUILD='2026-12-13-F';
+var PORTAL_BUILD='2026-12-14-A';
 (function(){
   var pending=false;
   setInterval(function(){
@@ -34967,6 +34967,17 @@ var TA=(function(){
    this browser; a VA who was offline during the update sees it on their next sign-in. Add an entry here (newest
    first) with every build that changes something a VA will notice. */
 var PORTAL_NOTES=[
+  { build:'2026-12-14-A', version:'2026.12.14a', date:'December 14, 2026',
+    summary:'Phone tasks and the camera.',
+    items:[
+      'Looking down at your phone no longer counts as eyes closed. The camera now knows when your head is tilted down.',
+      'If your eyes stay closed for 10 seconds, a loud "Are you awake?" alarm plays and the screen flashes. Look at the camera with your eyes open, or press I\'m awake, to stop it.',
+      'It only counts as asleep if you do not answer within 20 seconds. From 1 to 6, your timer stops then.',
+      'If you look down for 3 minutes without touching your laptop, the same alarm asks you to look up at the camera once.',
+      'From 1 to 6, if your face leaves the camera while you are looking down, you get 3 minutes before the alarm instead of 10 seconds.',
+      'If the alarm goes off 5 times in one shift because your eyes were closed, it counts as asleep.',
+      'Tip for phone tasks: tilt your laptop screen back a little so the camera still sees your face when you look down.'
+    ] },
   { build:'2026-12-13-F', version:'2026.12.13f', date:'December 13, 2026',
     summary:'New promotion point values and targets.',
     items:[
@@ -36077,6 +36088,17 @@ html body.app-authed #wcam-tile.on{ display:block; position:absolute; left:14px;
 #wcam-soft-bar.on{ display:flex; }
 #wcam-soft-bar b{ color:#fca5a5; }
 #wcam-soft-bar button{ flex:none; border:none; border-radius:10px; padding:8px 12px; background:#ff6b1a; color:#fff; font:700 12.5px/1 inherit; font-family:inherit; cursor:pointer; }
+#wcam-awake{ position:fixed; inset:0; z-index:100060; display:none; align-items:center; justify-content:center; padding:20px; background:rgba(15,23,42,.55);
+  box-shadow:inset 0 0 0 10px #ef4444; animation:wcAwFlash 1s steps(2,end) infinite; font:500 14px/1.5 Inter,system-ui,sans-serif; }
+#wcam-awake.on{ display:flex; }
+@keyframes wcAwFlash{ 0%{ box-shadow:inset 0 0 0 10px #ef4444; background:rgba(127,29,29,.55); } 100%{ box-shadow:inset 0 0 0 10px #f59e0b; background:rgba(15,23,42,.55); } }
+#wcam-awake .c{ width:min(440px,100%); background:#fff; color:#0f172a; border-radius:20px; padding:22px 22px 18px; text-align:center; box-shadow:0 30px 80px -20px rgba(0,0,0,.7); }
+#wcam-awake .t{ font-weight:800; font-size:22px; margin:0 0 6px; color:#b91c1c; }
+#wcam-awake .x{ margin:0 0 12px; color:#334155; }
+#wcam-awake .n{ font-weight:800; font-size:44px; line-height:1; color:#0f172a; margin:4px 0 2px; font-variant-numeric:tabular-nums; }
+#wcam-awake .l{ font-size:12.5px; color:#64748b; margin-bottom:14px; }
+#wcam-awake button{ border:none; border-radius:12px; padding:13px 22px; background:#16a34a; color:#fff; font:800 15px/1 Inter,system-ui,sans-serif; cursor:pointer; width:100%; }
+@media (prefers-reduced-motion: reduce){ #wcam-awake{ animation:none; } }
 #wcam-soft-note{ position:fixed; right:16px; bottom:16px; z-index:100045; width:min(360px,calc(100vw - 32px)); background:#fff; color:#0f172a; border-radius:16px; padding:14px 16px 12px;
   box-shadow:0 24px 60px -24px rgba(0,0,0,.55); border:1px solid rgba(15,23,42,.08); font:500 13px/1.5 Inter,system-ui,sans-serif; display:none; }
 #wcam-soft-note.on{ display:block; }
@@ -36133,6 +36155,15 @@ var WCAM = (function(){
   var GRACE=10000, WARN=20, CAMOFF=30, FRAME_MS=2000, DET_MS=1000;
   /* Dec 13 (Jeth): the WATCH-ONLY camera — a lighter cadence, and the four things it records */
   var SOFT_DET_MS=5000, SOFT_AWAY_MS=10*60*1000, SOFT_CAMOFF_MS=5*60*1000, SOFT_SLEEP_MS=20000, SOFT_NUDGE_MS=10000, SOFT_OTHER_MS=5*60*1000, SOFT_DARK=14, SOFT_DAY_MAX=12;   // Nov 7i (Jeth): no face → warning after 10 s, the timer stops at 30 s (was 3 + 10)
+  /* Dec 14 (Jeth: phone tasks — "whenever they are looking down, the camera says that they are not on the frame, or they are sleeping" ·
+     "if you are able to detect their eyes closed, you should at least give them an alarm or sound" · "if the alarm happens … 5 times,
+     we will then put a violation"): THE "ARE YOU AWAKE?" ALARM. Eyes closed 10 s (head level) → a loud repeating alarm + flashing
+     screen + desktop alert; looking at the camera with eyes open, or any key / click / the button on the portal, answers it. Only an
+     unanswered alarm (20 s) counts as asleep (in the camera hours the timer stops then). Head tilted down (FACEID: looking at a
+     phone) never counts as eyes closed; 3 min of head-down with no key / click on the portal → the same alarm asks them to look up.
+     In the camera hours, a face that leaves the camera right after looking down gets 3 min (then the alarm), not 10 s.
+     Every 5th eyes-closed alarm in one shift is recorded as asleep, answered or not. */
+  var AWAKE_EYES_MS=10000, AWAKE_ANSWER_MS=20000, DOWN_CHECK_MS=3*60*1000, DOWN_LOSS_MS=3*60*1000, AWAKE_STRIKES=5;
   var SUSTAIN=6*60*1000, FAST=90*1000, NEEDCHK=4*60*1000;   // Nov 5e: off the office network for 6 min before the camera is required
   var S={ emp:'', need:false, why:'', known:false, lastRef:0, st:'off', stream:null, track:null, cap:null, video:null, cv:null, cx:null, small:null,
     det:null, detP:null, detFail:false, detBusy:false, lastDet:0, lastGood:0, face:null, noSince:0, warnKind:'', warnUntil:0,
@@ -36377,7 +36408,7 @@ var WCAM = (function(){
   function warnStart(kind, secs){
     S.warnKind=kind; S.warnUntil=Date.now()+secs*1000;
     var msg=kind==='cam' ? 'Your camera is off. Working from home, the timer needs it on — turn it back on or the timer stops.'
-                         : kind==='eyes' ? 'Your eyes have been closed. Open your eyes and stay awake, or your timer stops.'
+                         : kind==='eyes' ? ((S.aw && S.aw.why==='down') ? 'Look up at the camera for a second, or your timer stops.' : 'Are you awake? Look at the camera with your eyes open, or your timer stops.')
                          : (kind==='id' ? (S.idWhy==='live' ? 'Do the quick face check on your screen now (turn your head, close and open your eyes), or your timer stops.' : S.idWhy==='unsure' ? 'We can\'t confirm it\'s you on the camera. Face it with light on your face, or your timer stops.'   // Nov 8 (Jeth: "Stop on doubt")
                                                                : 'The camera does not see '+(nm().split(',').pop().trim().split(' ')[0]||'you')+'. Only you can work on your timer. It stops if someone else stays on the camera.')
                          : 'We can\'t see your face on the camera. Sit in front of it or your timer stops.');
@@ -36392,15 +36423,16 @@ var WCAM = (function(){
   async function fire(){
     if(S.firing) return; S.firing=true; setTimeout(function(){ S.firing=false; }, 4000);
     var kind=S.warnKind, secs=S.noSince?Math.round((Date.now()-S.noSince)/1000):(kind==='cam'?CAMOFF:0), note=taskNote();
+    var awWhy=S.aw?S.aw.why:''; if(S.aw){ S.aw=null; S.awDone=true; awakeHide(); }   // Dec 14: the alarm went unanswered
     S.warnKind=''; S.warnUntil=0;
     try{ await stopTimer(); }catch(e){}
     try{ STOPAL.stopped('cam', 'Your timer stopped', kind==='cam' ? 'Your camera was off. Turn it on, then press Start / Resume.'
-      : kind==='id' ? (S.idWhy==='live' ? 'You did not do the quick face check. Press Start / Resume when you are back at your computer.' : S.idWhy==='unsure' ? 'We could not confirm it was you on the camera for 2 minutes. Face the camera with light on your face, then press Start / Resume.' : 'Someone other than you was on the camera. Your admin has been told.') : kind==='eyes' ? 'Your eyes were closed for 20 seconds. Wake up, then press Start / Resume.' : 'Nobody was on the camera for '+Math.max(secs, GRACE/1000+WARN)+' seconds. Sit in front of the camera, then press Start / Resume.'); }catch(e){}
+      : kind==='id' ? (S.idWhy==='live' ? 'You did not do the quick face check. Press Start / Resume when you are back at your computer.' : S.idWhy==='unsure' ? 'We could not confirm it was you on the camera for 2 minutes. Face the camera with light on your face, then press Start / Resume.' : 'Someone other than you was on the camera. Your admin has been told.') : kind==='eyes' ? (awWhy==='down' ? 'You did not look up at the camera when the alarm asked. Press Start / Resume when you are back.' : 'Your eyes stayed closed and the "Are you awake?" alarm was not answered. Wake up, then press Start / Resume.') : 'Nobody was on the camera for '+Math.max(secs, GRACE/1000+WARN)+' seconds. Sit in front of the camera, then press Start / Resume.'); }catch(e){}
     log(kind==='cam'?'cam_off_stop':(kind==='id'?(S.idWhy==='live'?'live_stop':(S.idWhy==='unsure'?'face_unsure_stop':'face_mismatch_stop')):(kind==='eyes'?'eyes_closed_stop':'noface_stop')), kind==='eyes'?20:secs, note);
     /* Dec 13 (Jeth): the camera hours record what the stop was for. Asleep −2 and someone else −3 at once; no face → away −3,
        but only once the VA is back and was gone 10 minutes or more (awayBack). */
     try{
-      if(kind==='eyes') conductReport('sleep', 20, 'eyes closed 20 s, the timer was stopped · '+note, 'hard', day());
+      if(kind==='eyes') conductReport('sleep', 30, (awWhy==='down' ? 'looking down 3 min, did not look up when the alarm asked (20 s), the timer was stopped · ' : 'eyes closed, the "Are you awake?" alarm was not answered in 20 s, the timer was stopped · ')+note, 'hard', day());
       else if(kind==='id' && S.idWhy==='other' && S.idSince && Date.now()-S.idSince>=5*60*1000) conductReport('other', Math.round((Date.now()-S.idSince)/1000), 'someone else on the camera 5 min+ straight, the timer was stopped · '+note, 'hard', day());   // Dec 13: counts from 5 minutes in a row
       else if(kind==='face'){ var from=S.noSince || (Date.now()-secs*1000); try{ localStorage.setItem('wcam_awayp_'+me(), JSON.stringify({ from:from, day:day(), note:String(note||'').slice(0,100) })); }catch(_l){} }
     }catch(_cr){}
@@ -36421,6 +36453,7 @@ var WCAM = (function(){
   (function(){ try{ ['keydown','mousedown','touchstart'].forEach(function(t){ document.addEventListener(t, function(){ try{ if(localStorage.getItem('wcam_awayp_'+me())) awayBack(Date.now()); }catch(_e){} }, { passive:true, capture:true }); }); }catch(e){} })();
   function enforce(now){
     if(S.firing) return;
+    awakeTick(now);
     if(!S.need){ warnEnd(); S.noSince=0; softJudge(now); return; }   // Dec 13: watch-only — never stops the timer
     if(!running()){ warnEnd(); S.noSince=0; return; }
     if(onBreak()){ warnEnd(); S.noSince=0; return; }
@@ -36431,13 +36464,15 @@ var WCAM = (function(){
     } else {
       if(S.warnKind==='cam') warnEnd();
       if(S.det && now-S.lastGood>(document.hidden?60000:8000)) S.face=false;   // frames stopped coming → treated as nobody there (a background tab gets a minute)
-      if(S.face===false){ if(!S.noSince) S.noSince=now; }
-      else if(S.face===true){ if(S.warnKind==='face'){ log('noface_back', Math.round((now-S.noSince)/1000), taskNote()); warnEnd(); } S.noSince=0; }
-      if(S.face===false && !S.warnKind && now-S.noSince>=GRACE) warnStart('face', WARN);
+      if(S.face===false){ if(!S.noSince){ S.noSince=now; S.noDown=!!(S.lastDownAt && now-S.lastDownAt<15000); if(S.noDown) log('noface_down', 0, 'face left the camera while looking down — 3 min before the alarm · '+taskNote()); } }
+      else if(S.face===true){ if(S.warnKind==='face'){ log('noface_back', Math.round((now-S.noSince)/1000), taskNote()); warnEnd(); } S.noSince=0; S.noDown=false; }
+      if(S.face===false && !S.warnKind && !S.aw && now-S.noSince>=(S.noDown?DOWN_LOSS_MS:GRACE)){ if(S.noDown) awakeStart('gone', now); else warnStart('face', WARN); }   // Dec 14: looking down at a phone → 3 min, then the alarm
       if(S.idBad && !S.warnKind) warnStart('id', WARN);      // Nov 7j (FACEID): someone else on the camera
       if(S.warnKind==='id' && !S.idBad) warnEnd();
-      if(S.sleepy && !S.idBad && !S.warnKind && S.face!==false) warnStart('eyes', 10);   // Nov 7k (FACEID): eyes closed 10 s · Dec 13 (Jeth): stopped and counted as asleep at 20 s (was 30)
-      if(S.warnKind==='eyes' && !S.sleepy) warnEnd();
+      if(S.sleepy && !S.idBad && !S.warnKind && S.face!==false && !S.aw && !S.awDone) awakeStart('eyes', now);   // Dec 14: the "Are you awake?" alarm (was a plain 10 s warning) — stopped and asleep only if not answered in 20 s
+      if(!S.sleepy && !S.aw) S.awDone=false;
+      if(S.face===true && S.headDown && S.downSince && now-S.downSince>=DOWN_CHECK_MS && now-(S.lastInput||0)>=DOWN_CHECK_MS && !S.aw && !S.warnKind) awakeStart('down', now);   // Dec 14: 3 min looking down → look up once
+      if(S.warnKind==='eyes' && !S.sleepy && !S.aw) warnEnd();
     }
     if(S.warnKind && now>=S.warnUntil) fire();
   }
@@ -36530,6 +36565,63 @@ var WCAM = (function(){
       body:JSON.stringify({ day:day(), employee_id:id, kind:kind, secs:Math.max(0, Math.min(86400, Math.round(secs||0))), note:String(note||'').slice(0,280) }) }).catch(function(){}); }catch(e){}
   }
 
+  /* ── Dec 14: the "Are you awake?" alarm ── */
+  function awakeKey(){ return 'wcam_awake_'+me()+'_'+day(); }
+  function awakeCount(add){ var n=0; try{ n=parseInt(localStorage.getItem(awakeKey())||'0',10)||0; }catch(e){} if(add){ n++; try{ localStorage.setItem(awakeKey(), String(n)); }catch(e){} } return n; }
+  var AW_TXT={ eyes:['Are you awake?', 'Your eyes have been closed for 10 seconds. Look at the camera with your eyes open, or press I\'m awake.'],
+               down:['Look up at the camera', 'You have been looking down for 3 minutes. Look up at the camera for a second, or press I\'m awake.'],
+               gone:['We can\'t see your face', 'Your face left the camera while you were looking down. Look at the camera, or press I\'m awake.'] };
+  function awakeRing(){ S.awBeep=Date.now(); try{ STOPAL.tone([{f:1319,at:0,d:0.16},{f:988,at:0.18,d:0.16},{f:1319,at:0.36,d:0.16},{f:1760,at:0.56,d:0.3}], 0.32*STOPAL.vol()); }catch(e){} }
+  function awakeShow(){
+    var el=document.getElementById('wcam-awake');
+    if(!el){ el=document.createElement('div'); el.id='wcam-awake'; el.setAttribute('role','alertdialog'); el.setAttribute('aria-live','assertive'); document.body.appendChild(el);
+      el.addEventListener('click', function(ev){ if(ev.target && ev.target.getAttribute('data-a')==='ok') awakeEnd('button'); }); }
+    var a=S.aw; if(!a) return; var t=AW_TXT[a.why]||AW_TXT.eyes;
+    el.innerHTML='<div class="c"><p class="t">'+esc(t[0])+'</p><p class="x">'+esc(t[1])+'</p><div class="n" id="wcam-aw-n">20</div><div class="l" id="wcam-aw-l"></div><button type="button" data-a="ok">I\'m awake</button></div>';
+    el.classList.add('on'); awakePaint(Date.now());
+    try{ if(S.awN) S.awN.close(); }catch(e){} try{ S.awN=STOPAL.notify(t[0], t[1], 'jmb-awake'); }catch(e){ S.awN=null; }
+  }
+  function awakePaint(now){
+    var a=S.aw; if(!a) return; var n=document.getElementById('wcam-aw-n'), l=document.getElementById('wcam-aw-l'); if(!n) return;
+    var left=Math.max(0, Math.ceil((a.until-now)/1000)); n.textContent=String(left);
+    if(l) l.textContent= a.hard ? 'seconds before your timer stops' : 'seconds before it is recorded as asleep';
+  }
+  function awakeHide(){ var el=document.getElementById('wcam-awake'); if(el) el.classList.remove('on'); try{ if(S.awN) S.awN.close(); }catch(e){} S.awN=null; }
+  function awakeStart(why, now){
+    if(S.aw) return;
+    S.aw={ why:why, at:now, until:now+AWAKE_ANSWER_MS, hard:!!S.need };
+    var n=0; if(why==='eyes') n=awakeCount(true);
+    log('awake_alarm', 0, (why==='eyes'?'eyes closed 10 s':(why==='down'?'looking down 3 min':'face gone after looking down 3 min'))+(n?' · alarm '+n+' this shift':'')+' · '+taskNote());
+    if(S.need){ if(why==='gone'){ if(!S.warnKind) warnStart('face', AWAKE_ANSWER_MS/1000); } else if(!S.warnKind) warnStart('eyes', AWAKE_ANSWER_MS/1000); }
+    awakeShow(); awakeRing();
+    if(n>0 && n%AWAKE_STRIKES===0){   // Jeth: "5 times … we will then put a violation"
+      try{ conductReport('sleep', 0, 'the "Are you awake?" alarm went off '+n+' times this shift (eyes closed 10 s each time) · '+taskNote(), S.need?'hard':'soft', day()); }catch(_c){}
+      log('awake_strikes', n, 'alarm '+n+' times this shift → recorded as asleep · '+taskNote());
+      var st=SOFT_TXT.strikes; setTimeout(function(){ softNote('rec', st[0], st[1]); }, 1500);
+    }
+  }
+  function awakeEnd(how){
+    var a=S.aw; if(!a) return; var now=Date.now();
+    S.aw=null; awakeHide();
+    if(how!=='off') log('awake_ok', Math.round((now-a.at)/1000), a.why+' · answered by '+how+' · '+taskNote());
+    if(how==='key' || how==='button'){ S.eyeSnooze=now+45000; S.sleepy=false; S.eyesSince=0; if(a.why==='gone' && S.noSince) S.noSince=now; }
+    if(a.why==='down' || S.headDown) S.downSince=now;
+    if(S.warnKind==='eyes' || (S.warnKind==='face' && a.why==='gone')) warnEnd();
+  }
+  function awakeTick(now){
+    var a=S.aw; if(!a) return;
+    if(!running() || onBreak() || (!S.need && !softOn())){ awakeEnd('off'); return; }
+    if(a.why==='gone' ? S.face===true : (S.face===true && (S.levelAt||0)>a.at+300 && !S.headDown && !S.eyesSince)){ awakeEnd('camera'); return; }
+    if(now-(S.awBeep||0)>=1600) awakeRing();
+    awakePaint(now);
+    if(!a.hard && now>=a.until){   // watch-only: not answered → asleep (the camera hours stop the timer in fire())
+      S.aw=null; S.awDone=(a.why==='eyes'); if(a.why==='down') S.downSince=now; awakeHide();
+      log('awake_missed', Math.round((now-a.at)/1000), a.why+' · '+taskNote());
+      softViol('sleep', now-a.at+(a.why==='eyes'?AWAKE_EYES_MS:0), (a.why==='down'?'looking down 3 min, did not look up when the alarm asked (20 s)':'eyes closed, the "Are you awake?" alarm was not answered in 20 s')+' · '+taskNote());
+    }
+  }
+  (function(){ try{ ['keydown','mousedown','touchstart'].forEach(function(t){ document.addEventListener(t, function(){ S.lastInput=Date.now(); if(S.aw) awakeEnd('key'); }, { passive:true, capture:true }); }); }catch(e){} })();
+
   /* ── Dec 13: the watch-only judge ── */
   function isDark(cv){
     try{ var d=cv.getContext('2d').getImageData(0,0,cv.width,cv.height).data, sum=0, n=0, hi=0;
@@ -36539,7 +36631,8 @@ var WCAM = (function(){
   function softReset(){ S.sOff=0; S.sAway=0; S.sNudged=false; S.sEp={}; softBar(false); }
   function softDayKey(){ return 'wcam_soft_'+me()+'_'+day(); }
   function softCount(kind, add){ var o={}; try{ o=JSON.parse(localStorage.getItem(softDayKey())||'{}')||{}; }catch(e){ o={}; } if(add){ o[kind]=(o[kind]||0)+1; try{ localStorage.setItem(softDayKey(), JSON.stringify(o)); }catch(e){} } return o[kind]||0; }
-  var SOFT_TXT={ sleep:['Recorded: asleep on camera', 'Your eyes were closed for 20 seconds while your timer was running. This takes 2 points off your Conduct score. Each time counts; a day never costs more than 5.'],
+  var SOFT_TXT={ sleep:['Recorded: asleep on camera', 'The "Are you awake?" alarm was not answered while your timer was running. This takes 2 points off your Conduct score. Each time counts; a day never costs more than 5.'],
+                 strikes:['Recorded: asleep on camera', 'The "Are you awake?" alarm went off 5 times this shift because your eyes were closed. This takes 2 points off your Conduct score. Each time counts; a day never costs more than 5.'],
                  away:['Recorded: away from your desk', 'Nobody was at your laptop for 10 minutes while your timer was running, and it was not a break. This takes 3 points off your Conduct score. Each time counts; a day never costs more than 5.'],
                  camoff:['Recorded: camera off', 'Your camera was off or covered for 5 minutes while your timer was running. This takes 1 point off your Conduct score. Each time counts; a day never costs more than 5. Keep it on while you work.'],
                  other:['Recorded: someone else on your camera', 'Someone other than you stayed at your laptop for 5 minutes in a row while your timer was running. Only you can work on your timer. This takes 3 points off your Conduct score.'] };
@@ -36582,13 +36675,13 @@ var WCAM = (function(){
     if(S.face===false){ if(!S.sAway) S.sAway=now; if(now-S.sAway>=SOFT_AWAY_MS) softViol('away', now-S.sAway, 'no face for '+Math.round((now-S.sAway)/60000)+' min · '+taskNote()); }
     else if(S.face===true){ if(S.sAway && S.sEp && S.sEp.away) log('soft_back', Math.round((now-S.sAway)/1000), 'back at the desk · '+taskNote()); S.sAway=0; if(S.sEp) delete S.sEp.away; }
     /* asleep: eyes closed (the Face ID eye check, calibrated per person) */
+    /* Dec 14: eyes closed 10 s → the "Are you awake?" alarm; asleep only when it is not answered (awakeTick). Head down (a phone) is
+       never eyes closed; 3 min of it with no key / click → the alarm asks them to look up. */
     var cs=S.eyesSince||0;
     if(cs && S.face!==false){
-      var dd=now-cs;
-      if(dd>=SOFT_NUDGE_MS && !S.sNudged){ S.sNudged=true; log('soft_nudge', Math.round(dd/1000), taskNote()); try{ FACEID.chime(); }catch(_c){}
-        softNote('nudge', 'Are you awake?', 'Your eyes have been closed for 10 seconds. Open your eyes. At 20 seconds it is recorded as sleeping.'); }
-      if(dd>=SOFT_SLEEP_MS) softViol('sleep', dd, 'eyes closed '+Math.round(dd/1000)+' s · '+taskNote());
-    } else { if(S.sNudged){ S.sNudged=false; softNoteHide('nudge'); } if(S.sEp) delete S.sEp.sleep; }
+      if(now-cs>=AWAKE_EYES_MS && !S.aw && !S.awDone) awakeStart('eyes', now);
+    } else if(!S.aw){ S.awDone=false; if(S.sEp) delete S.sEp.sleep; }
+    if(S.face===true && S.headDown && S.downSince && now-S.downSince>=DOWN_CHECK_MS && now-(S.lastInput||0)>=DOWN_CHECK_MS && !S.aw) awakeStart('down', now);
     /* someone else on the camera (the Face ID identity check) */
     /* Dec 13 (Jeth: "only … if the person stayed there … 5 minutes straight"): someone else counts after 5 minutes in a row
        (any check that sees this VA again starts it over); before that, only a notice on screen */
@@ -36793,7 +36886,7 @@ var WCAM = (function(){
   })();
   return { allowWork:allowWork, setWhy:setWhy, start:start, stop:stop, refresh:refresh, markWfh:markWfh, officeCheck:officeCheck,
     hours:function(ms){ return camHours(ms); }, hoursLbl:hoursLbl, forced:camForced,
-    soft:function(){ return !!S.soft; }, softJudge:function(n){ return softJudge(n==null?Date.now():n); },
+    soft:function(){ return !!S.soft; }, softJudge:function(n){ return softJudge(n==null?Date.now():n); }, awake:function(){ return S.aw ? { why:S.aw.why, until:S.aw.until } : null; }, _enforce:function(n){ return enforce(n==null?Date.now():n); },
     state:function(){ return { need:S.need, soft:!!S.soft, dark:!!S.dark, why:S.why, ip:S.ip, offSince:S.offSince, offN:S.offN, st:S.st, face:S.face, warn:S.warnKind, admins:S.admins, watching:watching(), ch:!!S.ch, chUp:S.chUp, tracked:S.tracked, fails:S.fails, video:S.rtc?S.rtc.live():0, det:!!S.det, detFail:S.detFail }; }, _S:S };
 })();
 </script>
@@ -36944,6 +37037,14 @@ var FACEID = (function(){
     return Math.max(0.10, 0.62*live);
   }
   function isClosed(ear){ return ear < closedThr(); }
+  /* Dec 14: head pitch from the mesh — (nose tip − eye line) ÷ (chin − eye line). Looking down raises it (~ +0.3·tan(angle)).
+     Each VA's level is learned from their own eyes-open, facing-the-screen samples (30th percentile, kept on this computer). */
+  var PR_DOWN=0.09;
+  function pitchOf(m){ if(!m || m.length<468) return null; var ye=(m[33][1]+m[133][1]+m[362][1]+m[263][1])/4, h=m[152][1]-ye; return h>8 ? (m[1][1]-ye)/h : null; }
+  function prLoad(id){ if(S.prFor===id) return; S.prFor=id; S.prs=[]; try{ var a=JSON.parse(localStorage.getItem('fid_pr_'+id)||'[]'); if(Array.isArray(a)) S.prs=a.filter(function(x){ return typeof x==='number' && isFinite(x); }).slice(-120); }catch(e){} }
+  function prBase(id){ prLoad(id); if(S.prs.length<15) return null; var v=S.prs.slice().sort(function(a,b){ return a-b; }); return v[Math.floor(v.length*0.3)]; }
+  function prPush(id, pr){ if(pr==null || !isFinite(pr)) return; prLoad(id); var b=prBase(id); if(b!=null && pr>b+PR_DOWN) return; S.prs.push(Math.round(pr*1000)/1000); if(S.prs.length>120) S.prs.shift();
+    if(!S.prSave || Date.now()-S.prSave>60000){ S.prSave=Date.now(); try{ localStorage.setItem('fid_pr_'+id, JSON.stringify(S.prs)); }catch(e){} } }
   /* the blink at Start / Resume: a close is 45% of the way down (or the old 80% of open, whichever is easier), reopened at 72% */
   function blinkThr(eOpen){
     var lid=0.88*eOpen, re=0.86*eOpen;   // Dec 13 (JMB045 stuck at "we did not see you blink"): a 12% dip counts (was 20%) — low-res webcams barely show the lids close
@@ -37631,9 +37732,17 @@ var FACEID = (function(){
     try{
       var h=await load(), r=await h.detect(frame(W.video), NO_DESC), f=r && r.face && r.face[0];
       var ear=f ? earOf(f.mesh) : null;
+      /* Dec 14 (Jeth: phone tasks): head tilted down = looking at a phone, never "eyes closed" (the lids drop when you look down) */
+      var pr=f ? pitchOf(f.mesh) : null, pb=prBase(id), down=(pr!=null && pb!=null && pr>pb+PR_DOWN);
+      if(f){ W.pitch=pr; W.headDown=down; if(down){ if(!W.downSince) W.downSince=now; W.lastDownAt=now; } else W.downSince=0; }
+      if(down){ S.closedSince=0; W.eyesSince=0; if(W.sleepy) W.sleepy=false; ear=null; }
       if(ear!=null){
         var closed=isClosed(ear);
-        if(!closed){ S.ears.push(ear); if(S.ears.length>90) S.ears.shift(); }   // the "open" level is learned from open eyes only
+        if(closed && W.eyeSnooze && now<W.eyeSnooze){ S.closedSince=0; W.eyesSince=0; if(W.sleepy) W.sleepy=false; closed=null; }   // just answered "I'm awake" with a key
+        var wasOpen=(closed===false);
+        if(wasOpen){ W.levelAt=now; prPush(id, pr); }
+        if(closed===null) closed=false;
+        if(wasOpen){ S.ears.push(ear); if(S.ears.length>90) S.ears.shift(); }   // the "open" level is learned from open eyes only
         S.eyeN++; if(closed) S.eyeClosedN++; if(ear<S.eyeMin) S.eyeMin=ear;
         if(closed){ if(!S.closedSince) S.closedSince=now; W.eyesSince=S.closedSince; if(W.need && now-S.closedSince>=EYE_CLOSED_MS && !W.sleepy){ W.sleepy=true; alertAdmin('eyes', Math.round(ear*100)/100); } }   // Dec 13: the watch-only camera reads eyesSince (60 s), never sleepy
         else { S.closedSince=0; W.eyesSince=0; if(W.sleepy) W.sleepy=false; }
@@ -37720,7 +37829,7 @@ var FACEID = (function(){
   }
 
   return { allowWork:allowWork, register:register, loginGate:loginGate, status:status, load:load, earOf:earOf, _S:S, scanFlow:scanFlow, faceGate:faceGate, bioBack:bioBack, log:camLog, alert:alertAdmin, chime:chime, bioOverLog:bioOverLog,
-    _v3:{ guided3:guided3, enroll3:enroll3, gate3:gate3, pose3:pose3, closedThr:closedThr, blinkThr:blinkThr, isClosed:isClosed, detectR:detectR, calLoad:calLoad, POSES3:POSES3, DUE:FACE3D_DUE }, _v2:{ guided:guided, eyesStep:eyesStep, turnStep:turnStep, liveTick:liveTick, enroll:enroll },
+    _pitch:{ pitchOf:pitchOf, prBase:prBase, prPush:prPush, PR_DOWN:PR_DOWN }, _v3:{ guided3:guided3, enroll3:enroll3, gate3:gate3, pose3:pose3, closedThr:closedThr, blinkThr:blinkThr, isClosed:isClosed, detectR:detectR, calLoad:calLoad, POSES3:POSES3, DUE:FACE3D_DUE }, _v2:{ guided:guided, eyesStep:eyesStep, turnStep:turnStep, liveTick:liveTick, enroll:enroll },
     _h:{ modal:modal, close:close, msg:msg, openCam:openCam, frame:frame, snap:snap, avg:avg, rpc:rpc, me:me, sleep:sleep, WITH_DESC:WITH_DESC } };
 })();
 </script>
