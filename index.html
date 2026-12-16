@@ -15145,6 +15145,7 @@ function mmvJudge(now){
 })();
 // ── ACTIVITY / INACTIVITY DETECTION ──
 function trkInBioBreak() {
+  try { if (typeof EXR !== 'undefined' && EXR.active()) return true; } catch(_x) {}   // Dec 16 (Jeth): the 2:30 exercise break is exempt the same way
   if (typeof _phtNow !== 'function' || typeof BIO_TIMES === 'undefined') return false;
   var p = _phtNow(); var nowMin = p.h * 60 + p.m;
   return BIO_TIMES.some(function(bt) { var d = nowMin - (bt[0]*60 + bt[1]); if (d < 0) d += 1440; return d >= 0 && d < 5; });
@@ -27463,7 +27464,7 @@ async function wfhSubmit(btn){
    hard-refresh — "I uploaded it twice and nothing changed." Now every open tab checks the
    server every 10 minutes; when a new build is detected it reloads itself — immediately if
    no task timer is running, or the moment the timer stops (never mid-task). */
-var PORTAL_BUILD='2026-12-16-A';
+var PORTAL_BUILD='2026-12-16-B';
 (function(){
   var pending=false;
   setInterval(function(){
@@ -34979,6 +34980,16 @@ var TA=(function(){
    this browser; a VA who was offline during the update sees it on their next sign-in. Add an entry here (newest
    first) with every build that changes something a VA will notice. */
 var PORTAL_NOTES=[
+  { build:'2026-12-16-B', version:'2026.12.16b', date:'December 16, 2026',
+    summary:'Exercise break at 2:30.',
+    items:[
+      'Every day at 2:30 PM and 2:30 AM there is a 5-minute exercise break. The portal fills the screen and plays the exercise video.',
+      'A 20-second countdown comes first. The video then starts on every laptop at the same second, so the whole office follows one song.',
+      'Stand up, step back so the camera can see you, and follow the video until the timer ends. Your timer keeps running.',
+      'You do not need to touch the keyboard or mouse during these 5 minutes.',
+      'The camera checks that you keep moving. If you stop for 10 seconds, the portal asks you to keep moving. The result is recorded.',
+      'If you do not do it (you hardly move, hide the portal, or turn the camera off), 1 Conduct point is taken off.'
+    ] },
   { build:'2026-12-16-A', version:'2026.12.16a', date:'December 16, 2026',
     summary:'Reddit category renamed.',
     items:[
@@ -37703,6 +37714,7 @@ var FACEID = (function(){
   async function shiftTick(){
     if(S.busy) return;
     var id=me(); if(!/^JMB\d{3}$/.test(id)) return;
+    try{ if(typeof EXR!=='undefined' && EXR.active()){ S.bad=0; S.unsure=0; S.fast=false; S.lastMatch=Date.now(); return; } }catch(_x){}   // Dec 16: no face-match doubt while they exercise
     var c0=camState(); if(!c0) return; var W=c0.W;
     if(!c0.run || !(W.need || W.soft)){ S.bad=0; S.unsure=0; S.fast=false; S.lastMatch=0; if(W.idBad) W.idBad=false; return; }
     if(!c0.ok || S.fail) return;
@@ -42588,6 +42600,371 @@ html body.jp.jp.jp.jp.jp.jp-night.app-authed #dashboard-hero .hsc-cat em{ color:
 })();
 </script>
 <!-- MY PHOTO ON MY CARD · END -->
+<!-- EXERCISE BREAK (Dec 16, 2026) -->
+<style id="exr-css">
+#exr{position:fixed;inset:0;z-index:2147483000;background:#0b0a12;color:#fff;display:flex;flex-direction:column;font-family:Inter,system-ui,sans-serif}
+#exr .ex-top{display:flex;align-items:center;gap:14px;padding:12px 18px;background:linear-gradient(90deg,#ff6b1a,#ff3d7f);flex:none}
+#exr .ex-k{font:800 16px/1.2 'Sora',Inter,sans-serif}
+#exr .ex-s{font:600 13px/1.35 Inter,system-ui,sans-serif;opacity:.95}
+#exr .ex-sp{flex:1}
+#exr .ex-left{font:800 28px/1 'Sora',Inter,sans-serif;font-variant-numeric:tabular-nums}
+#exr .ex-fs{border:none;border-radius:999px;padding:9px 15px;white-space:nowrap;background:rgba(255,255,255,.22);color:#fff;font:700 12.5px Inter,system-ui,sans-serif;cursor:pointer}
+#exr .ex-stage{position:relative;flex:1;min-height:0;background:#000}
+#exr .ex-stage iframe,#exr #exr-yt{position:absolute;inset:0;width:100%;height:100%;border:0;pointer-events:none}
+#exr .ex-pre{position:absolute;inset:0;display:none;flex-direction:column;gap:10px;align-items:center;justify-content:center;background:rgba(11,10,18,.82);z-index:3;text-align:center;padding:20px}
+#exr .ex-pre b{font:800 96px/1 'Sora',Inter,sans-serif;font-variant-numeric:tabular-nums}
+#exr .ex-pre span{font:700 20px/1.4 Inter,system-ui,sans-serif;max-width:560px}
+#exr.pre .ex-pre{display:flex}
+#exr.pre .ex-go{display:none}
+#exr .ex-go{position:absolute;inset:0;display:none;flex-direction:column;gap:12px;align-items:center;justify-content:center;background:rgba(0,0,0,.6);z-index:3;text-align:center;padding:20px}
+#exr .ex-go button{border:none;border-radius:18px;padding:22px 36px;font:800 22px/1 'Sora',Inter,sans-serif;background:#ff6b1a;color:#fff;cursor:pointer;box-shadow:0 20px 50px -15px rgba(255,107,26,.85)}
+#exr .ex-go p{margin:0;font:600 14px/1.5 Inter,system-ui,sans-serif;opacity:.9;max-width:460px}
+#exr.go .ex-go{display:flex}
+#exr .ex-cam{position:absolute;right:16px;bottom:16px;width:230px;border-radius:16px;overflow:hidden;background:#111;box-shadow:0 18px 40px -12px rgba(0,0,0,.75);z-index:4;border:3px solid #22c55e}
+#exr .ex-cam video{display:block;width:100%;aspect-ratio:4/3;object-fit:cover;transform:scaleX(-1);background:#111}
+#exr .ex-m{height:8px;background:rgba(255,255,255,.14)}
+#exr .ex-m i{display:block;height:100%;width:0;background:#22c55e;transition:width .3s}
+#exr .ex-ms{padding:7px 10px;font:700 12px/1.3 Inter,system-ui,sans-serif}
+#exr.still .ex-cam{border-color:#ef4444}
+#exr.still .ex-m i{background:#ef4444}
+#exr .ex-nudge{position:absolute;left:50%;top:18px;transform:translateX(-50%);display:none;padding:13px 24px;border-radius:999px;background:#ef4444;color:#fff;font:800 19px/1.2 Inter,system-ui,sans-serif;z-index:5;box-shadow:0 12px 30px -8px rgba(239,68,68,.8);animation:exrP .8s ease-in-out infinite;white-space:nowrap}
+#exr.still .ex-nudge{display:block}
+@keyframes exrP{50%{transform:translateX(-50%) scale(1.06)}}
+#exr .ex-other{flex:1;display:flex;align-items:center;justify-content:center;text-align:center;padding:30px;font:700 19px/1.55 Inter,system-ui,sans-serif}
+@media(max-width:700px){ #exr .ex-cam{width:140px;right:10px;bottom:10px} #exr .ex-s{display:none} }
+</style>
+<script id="exr-js">
+/* ══ EXERCISE BREAK (Jeth, Dec 16, 2026) ═══════════════════════════════════════════════════════════════════
+   "make the 2:30 p.m. and 2:30 a.m. their official … exercise, but it's not a bio break … they are exempted on not touching
+   the keyboard or mouse … we will then play in a full screen … the 5 minute dance exercise … the camera will … track if they
+   are not following the instructions … not moving … the purpose … is for them to avoid sleeping while working … make sure
+   that they will do it."
+   • WHEN: 2:30–2:35 PM and 2:30–2:35 AM (PH time), every VA who is timed in (not on lunch or a break task).
+   • WHAT: the portal covers the whole screen and plays the exercise video (YouTube NqFHwtxTPnE, played again from the start
+     until the 5 minutes are up). It can't be closed early. If the browser blocks the sound, one big Start button plays it;
+     "Full screen" makes it the real full screen.
+   • KEYBOARD / MOUSE: exempt for the 5 minutes, the same way as a bio break (trkInBioBreak): no inactivity stop, no presence
+     code, no no-face / eyes-closed / face-match rule. The timer keeps running — it is paid work time.
+   • THE CAMERA: watches for movement on this computer (how much of the picture changes from one moment to the next; nothing is
+     recorded or sent). Still for 10 seconds → "Keep moving!" on screen and a beep. At the end the result goes to the camera log
+     (wfh_cam_log): exercise_done (moved 60%+ of the time), exercise_partial (25%+), exercise_not_done, exercise_no_camera.
+     Portal tab hidden counts as not moving. Not done (or camera off without the admin's camera pass) → −1 Conduct (Jeth, Dec 16),
+     filed once per break and inside the 5-a-day cap; partly done is recorded only.
+   • ALL TOGETHER (Jeth: "they're working on the same office … is it possible for them to start it … on this very same time … most of
+     them are not using headphones"): every laptop plays the same second of the video. The time comes from the server (Supabase
+     srv_now_ms, measured like a network clock, about 0.05 s accurate), not the laptop's own clock. The screen opens 20 s early with
+     a countdown, the video starts at 2:30:00 exactly, and every 3 s a laptop that drifted more than 0.4 s jumps back in line.
+     Clicking the video can't pause it; a paused or late start is put back in line.
+   • One tab per laptop runs it; another open portal tab shows a short note, so the video never plays twice. */
+var EXR = (function(){
+  var SLOTS=[[14,30],[2,30]], DUR=5*60*1000, PRE=20*1000, VID='NqFHwtxTPnE', MOVE_T=0.03, PIX_T=22, STILL_S=10, PASS=0.6, PART=0.25, W=48, H=36;
+  var S={ on:null, tab:Math.random().toString(36).slice(2), lead:false, yt:null, ytP:null, pv:null, own:null, cv:null, cx:null, prev:null,
+          samp:[], sec:null, run:0, stillOn:false, iv:null, sv:null, lastSec:0, playChk:null, muteTry:null, off:0, offAt:0, dur:0, lastSeek:0, began:false };
+  function $(id){ return document.getElementById(id); }
+  function me(){ try{ return String((window._currentEmpData||{}).employee_id||'').toUpperCase(); }catch(e){ return ''; } }
+  /* the server's clock, so every laptop in the room is on the same second (3 samples, the fastest answer wins) */
+  function now(){ return Date.now()+S.off; }
+  function syncClock(){
+    if(S.syncing || (S.offAt && Date.now()-S.offAt<60000)) return;
+    S.syncing=true; var best=null, n=0;
+    function one(){
+      var t0=Date.now();
+      return fetch(SUPA_URL+'/rest/v1/rpc/srv_now_ms', { method:'POST', cache:'no-store', headers:{ apikey:SUPA_KEY, Authorization:'Bearer '+SUPA_KEY, 'Content-Type':'application/json' }, body:'{}' })
+        .then(function(r){ return r.json(); }).then(function(v){ var t1=Date.now(), srv=Number(Array.isArray(v)?v[0]:v); if(!(srv>0)) return; var rtt=t1-t0;
+          if(!best || rtt<best.rtt) best={ rtt:rtt, off:srv-(t0+rtt/2) }; }).catch(function(){});
+    }
+    one().then(one).then(one).then(function(){ if(best && best.rtt<3000){ S.off=Math.round(best.off); S.offAt=Date.now(); } S.syncing=false; }, function(){ S.syncing=false; });
+  }
+  function authed(){ return !!(document.body && document.body.classList.contains('app-authed')) && /^JMB\d{3}$/.test(me()); }
+  function phtDate(ms){ return new Date(ms+8*3600e3).toISOString().slice(0,10); }
+  function slotAt(ms, pre){
+    var t=(ms==null?now():ms), mid=Math.floor((t+PRE+8*3600e3)/86400000)*86400000-8*3600e3;
+    for(var i=0;i<SLOTS.length;i++){
+      var s=mid+(SLOTS[i][0]*60+SLOTS[i][1])*60000;
+      if(t>=s-(pre?PRE:0) && t<s+DUR) return { start:s, end:s+DUR, key:phtDate(s)+'_'+SLOTS[i][0]+String(SLOTS[i][1]).padStart(2,'0'),
+        label:(SLOTS[i][0]%12||12)+':'+String(SLOTS[i][1]).padStart(2,'0')+' '+(SLOTS[i][0]<12?'AM':'PM') };
+    }
+    return null;
+  }
+  function active(){ return !!slotAt(now()); }   // the exemption starts at 2:30:00, not during the countdown
+  function running(){ try{ return !!trkRunning; }catch(e){ return false; } }
+  function inShift(){ if(running()) return true; try{ return typeof getActiveSession==='function' && !!getActiveSession(); }catch(e){ return false; } }
+  function onLunch(){ try{ var r=trkRunning; return !!(r && /break|lunch/i.test(String(r.category||'')+' '+String(r.task||''))); }catch(e){ return false; } }
+  function day(){ try{ if(typeof shiftDate==='function'){ var d=shiftDate(); if(d) return String(d).slice(0,10); } }catch(e){} return phtDate(Date.now()); }
+  function ls(k, v){ try{ if(v===undefined) return localStorage.getItem(k); if(v===null) localStorage.removeItem(k); else localStorage.setItem(k, v); }catch(e){} return null; }
+  function log(kind, secs, note){
+    var id=me(); if(!/^JMB\d{3}$/.test(id)) return;
+    try{ fetch(SUPA_URL+'/rest/v1/wfh_cam_log', { method:'POST', keepalive:true,
+      headers:{ apikey:SUPA_KEY, Authorization:'Bearer '+SUPA_KEY, 'Content-Type':'application/json', Prefer:'return=minimal' },
+      body:JSON.stringify({ day:day(), employee_id:id, kind:kind, secs:Math.max(0, Math.min(86400, Math.round(secs||0))), note:String(note||'').slice(0,280) }) }).catch(function(){}); }catch(e){}
+  }
+  function beep(f, d, v){ try{ var A=window.AudioContext||window.webkitAudioContext; if(!A) return; var c=S.ac||(S.ac=new A()); if(c.state==='suspended') c.resume();
+    var o=c.createOscillator(), g=c.createGain(), t=c.currentTime; o.type='square'; o.frequency.value=f||880; g.gain.setValueAtTime(0.0001,t); g.gain.exponentialRampToValueAtTime(v||0.18,t+0.02); g.gain.exponentialRampToValueAtTime(0.0001,t+(d||0.25)); o.connect(g); g.connect(c.destination); o.start(t); o.stop(t+(d||0.25)+0.02); }catch(e){} }
+  function chime(){ beep(660,.22,.2); setTimeout(function(){ beep(880,.22,.2); },230); setTimeout(function(){ beep(1175,.35,.22); },460); }
+
+  /* ── one tab leads (plays the video, watches the camera, writes the result) ── */
+  function lk(sl){ return 'exr_lead_'+me()+'_'+sl.key; }
+  function holdLead(sl){
+    try{ var o=JSON.parse(ls(lk(sl))||'null'), now=Date.now(), vis=!document.hidden;
+      var free=!o || o.tab===S.tab || now-o.at>5000 || (vis && !o.vis && now-o.at>1500);
+      if(free){ ls(lk(sl), JSON.stringify({ tab:S.tab, at:now, vis:vis })); return true; }
+      return false; }catch(e){ return true; }
+  }
+  function sk(sl){ return 'exr_sec_'+me()+'_'+sl.key; }
+  function loadSec(sl){ try{ var o=JSON.parse(ls(sk(sl))||'null'); if(o && o.total>=0) return o; }catch(e){} return { moving:0, still:0, nocam:0, hidden:0, total:0, nudges:0 }; }
+  function saveSec(sl){ ls(sk(sl), JSON.stringify(S.sec)); }
+
+  /* ── the screen ── */
+  function build(sl){
+    var o=$('exr'); if(o) o.remove();
+    o=document.createElement('div'); o.id='exr'; o.setAttribute('role','dialog'); o.setAttribute('aria-modal','true');
+    o.innerHTML='<div class="ex-top"><div><div class="ex-k">Exercise break · '+sl.label+'</div><div class="ex-s">Stand up, step back so the camera can see you, and follow the video. Keep moving until the timer ends. Your timer keeps running.</div></div>'+
+      '<span class="ex-sp"></span><button type="button" class="ex-fs" onclick="EXR.fs()">Full screen</button><div class="ex-left" id="exr-left">5:00</div></div>'+
+      '<div class="ex-stage" id="exr-stage"><div id="exr-yt"></div>'+
+        '<div class="ex-pre"><b id="exr-pre-n">20</b><span>Stand up and step back so the camera can see you. The video starts on every laptop at the same time.</span></div>'+
+        '<div class="ex-go"><button type="button" onclick="EXR.go()">Start the exercise</button><p>Press Start to play the video with sound. The camera is watching for movement.</p></div>'+
+        '<div class="ex-nudge" id="exr-nudge">Keep moving!</div>'+
+        '<div class="ex-cam"><video id="exr-pv" muted playsinline autoplay></video><div class="ex-m"><i id="exr-mi"></i></div><div class="ex-ms" id="exr-ms">Looking for your camera…</div></div>'+
+      '</div>';
+    (document.body||document.documentElement).appendChild(o);
+    S.pv=$('exr-pv');
+  }
+  function buildOther(sl){
+    var o=$('exr'); if(o) o.remove();
+    o=document.createElement('div'); o.id='exr'; o.setAttribute('role','dialog');
+    o.innerHTML='<div class="ex-top"><div class="ex-k">Exercise break · '+sl.label+'</div><span class="ex-sp"></span><div class="ex-left" id="exr-left">5:00</div></div>'+
+      '<div class="ex-other">The exercise video is playing in your other portal tab.<br>Go to that tab and follow it until the timer ends.</div>';
+    (document.body||document.documentElement).appendChild(o);
+  }
+  function paintLeft(ms){ var e=$('exr-left'); if(!e) return; var s=Math.max(0, Math.ceil(ms/1000)); e.textContent=Math.floor(s/60)+':'+String(s%60).padStart(2,'0'); }
+  function fs(){ try{ var o=$('exr'); if(o && !document.fullscreenElement && o.requestFullscreen) o.requestFullscreen().catch(function(){}); }catch(e){} }
+  function fsOff(){ try{ if(document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(function(){}); }catch(e){} }
+
+  /* ── the video ── */
+  function ytLoad(){
+    if(window.YT && YT.Player) return Promise.resolve();
+    if(S.ytP) return S.ytP;
+    S.ytP=new Promise(function(res, rej){
+      var prev=window.onYouTubeIframeAPIReady;
+      window.onYouTubeIframeAPIReady=function(){ try{ if(prev) prev(); }catch(e){} res(); };
+      var s=document.createElement('script'); s.src='https://www.youtube.com/iframe_api'; s.async=true; s.onerror=function(){ S.ytP=null; rej(); };
+      document.head.appendChild(s);
+      setTimeout(function(){ if(window.YT && YT.Player) res(); else { S.ytP=null; rej(); } }, 12000);
+    });
+    return S.ytP;
+  }
+  function ytStart(){
+    ytLoad().then(function(){
+      if(!S.on || !S.lead || !$('exr-yt')) return;
+      S.yt=new YT.Player('exr-yt', { videoId:VID, width:'100%', height:'100%',
+        playerVars:{ autoplay:0, controls:0, rel:0, modestbranding:1, playsinline:1, disablekb:1, fs:0, iv_load_policy:3 },
+        events:{
+          onReady:function(e){ try{ S.dur=e.target.getDuration()||0; e.target.unMute(); e.target.setVolume(100); }catch(_){}
+            if(S.on && now()>=S.on.start) startPlay(); else { try{ e.target.seekTo(0, true); e.target.pauseVideo(); }catch(_){} } },
+          onStateChange:function(e){
+            if(e.data===1 && !muted()){ var o=$('exr'); if(o) o.classList.remove('go'); }
+            if(e.data===0 && S.on && now()<S.on.end-3000){ try{ e.target.seekTo(wantPos(), true); e.target.playVideo(); }catch(_){} }   // ended early → again, in line with the room
+          } } });
+    }).catch(function(){ ytFallback(); });
+  }
+  function ytFallback(){
+    var h=$('exr-yt'); if(!h) return;
+    h.outerHTML='<iframe id="exr-yt" src="https://www.youtube.com/embed/'+VID+'?autoplay=1&loop=1&playlist='+VID+'&controls=0&rel=0&modestbranding=1&playsinline=1" allow="autoplay; encrypted-media; fullscreen" allowfullscreen></iframe>';
+  }
+  function wantPos(){ if(!S.on) return 0; var t=Math.max(0, (now()-S.on.start)/1000); if(!S.dur){ try{ S.dur=S.yt.getDuration()||0; }catch(e){} } return S.dur>5 ? t%S.dur : t; }
+  function startPlay(){
+    if(!S.yt) return;
+    try{ S.yt.unMute(); S.yt.setVolume(100); S.yt.seekTo(wantPos(), true); S.yt.playVideo(); }catch(e){}
+    S.lastSeek=Date.now();
+    clearTimeout(S.playChk); S.playChk=setTimeout(checkPlay, 2500);
+  }
+  /* every 3 s: keep this laptop on the same second as the room */
+  function keepInLine(){
+    if(!S.yt || !S.on || now()<S.on.start || Date.now()-S.lastSeek<3000) return;
+    var st=-1; try{ st=S.yt.getPlayerState(); }catch(e){ return; }
+    if(st===2 || st===5){ try{ S.yt.seekTo(wantPos(), true); S.yt.playVideo(); }catch(e){} S.lastSeek=Date.now(); return; }   // paused / cued → back in line
+    if(st!==1) return;
+    var cur=0; try{ cur=S.yt.getCurrentTime(); }catch(e){ return; }
+    var want=wantPos(), d=cur-want;
+    if(S.dur>5 && Math.abs(d)>S.dur/2) d-=Math.sign(d)*S.dur;   // around the loop point
+    if(Math.abs(d)>0.4){ try{ S.yt.seekTo(want+0.15, true); }catch(e){} S.lastSeek=Date.now(); }
+  }
+  function playing(){ try{ return !!(S.yt && S.yt.getPlayerState && S.yt.getPlayerState()===1); }catch(e){ return false; } }
+  function muted(){ try{ return !!(S.yt && S.yt.isMuted && S.yt.isMuted()); }catch(e){ return false; } }
+  function checkPlay(){
+    if(!S.on || !S.lead) return;
+    if(playing() && !muted()) return;
+    var o=$('exr'); if(o) o.classList.add('go');                   // the browser blocked sound → one big Start button
+    clearTimeout(S.muteTry); S.muteTry=setTimeout(function(){      // nobody pressed Start in 12 s → play it muted so the moves still show
+      if(!S.on || (playing() && !muted())) return; try{ S.yt.mute(); S.yt.seekTo(wantPos(), true); S.yt.playVideo(); S.lastSeek=Date.now(); }catch(e){} }, 12000);
+  }
+  function go(){
+    fs();
+    try{ if(S.ac && S.ac.state==='suspended') S.ac.resume(); }catch(e){}
+    var o=$('exr'); if(o) o.classList.remove('go');
+    if(S.on && now()>=S.on.start) startPlay();
+  }
+
+  /* ── the camera ── */
+  function wcamStream(){ try{ var W=WCAM._S; if(W && W.stream && W.track && W.track.readyState==='live') return W.stream; }catch(e){} return null; }
+  function liveStream(st){ try{ return !!(st && st.getVideoTracks().some(function(t){ return t.readyState==='live'; })); }catch(e){ return false; } }
+  function camAttach(){
+    var v=S.pv; if(!v) return;
+    var want=wcamStream() || (liveStream(S.own) ? S.own : null);
+    if(want){ if(v.srcObject!==want){ v.srcObject=want; try{ v.play().catch(function(){}); }catch(e){} } return; }
+    if(S.camAsk && Date.now()-S.camAsk<10000) return;
+    S.camAsk=Date.now();
+    try{ navigator.mediaDevices.getUserMedia({ video:{ width:{ ideal:320 }, height:{ ideal:240 }, facingMode:'user' }, audio:false })
+      .then(function(st){ if(!S.on){ st.getTracks().forEach(function(t){ t.stop(); }); return; } S.own=st; if(S.pv){ S.pv.srcObject=st; try{ S.pv.play().catch(function(){}); }catch(e){} } })
+      .catch(function(){}); }catch(e){}
+  }
+  function sample(){
+    var v=S.pv; if(!v || !(v.videoWidth>0) || v.readyState<2 || document.hidden){ S.samp.push(-1); return; }
+    if(!S.cv){ S.cv=document.createElement('canvas'); S.cv.width=W; S.cv.height=H; S.cx=S.cv.getContext('2d', { willReadFrequently:true }); }
+    var d; try{ S.cx.drawImage(v, 0, 0, W, H); d=S.cx.getImageData(0, 0, W, H).data; }catch(e){ S.samp.push(-1); return; }
+    var n=W*H, g=new Uint8Array(n), sum=0, i, j;
+    for(i=0, j=0; i<n; i++, j+=4){ var y=(d[j]*77+d[j+1]*150+d[j+2]*29)>>8; g[i]=y; sum+=y; }
+    var had=S.prev; S.prev=g;
+    if(sum/n<10){ S.samp.push(-1); return; }                        // covered or pitch dark = no camera
+    if(!had){ S.samp.push(0); return; }
+    var ch=0; for(i=0; i<n; i++){ if(Math.abs(g[i]-had[i])>PIX_T) ch++; }
+    S.samp.push(ch/n);
+  }
+  function meter(m, txt){
+    var i=$('exr-mi'); if(i) i.style.width=Math.max(0, Math.min(100, Math.round(m/0.12*100)))+'%';
+    var t=$('exr-ms'); if(t) t.textContent=txt;
+  }
+
+  /* ── every second ── */
+  function tick(){
+    var sl=S.on; if(!sl) return;
+    var t=now();
+    if(t>=sl.end){ finish(); return; }
+    syncClock();
+    var o0=$('exr');
+    if(t<sl.start){                                                   // the 20-second countdown
+      paintLeft(DUR); if(o0) o0.classList.add('pre');
+      var pn=$('exr-pre-n'); if(pn) pn.textContent=Math.max(1, Math.ceil((sl.start-t)/1000));
+    } else {
+      if(o0 && o0.classList.contains('pre')) o0.classList.remove('pre');
+      paintLeft(sl.end-t);
+    }
+    var lead=holdLead(sl);
+    if(lead && !S.lead){ promote(sl); }
+    else if(!lead && S.lead){ demote(sl); return; }
+    if(!S.lead) return;
+    camAttach();
+    if(t<sl.start){ S.samp=[]; S.lastSec=0; return; }                // nothing is counted before 2:30:00
+    if(!S.began){ S.began=true; startPlay(); }
+    keepInLine();
+    var wall=Date.now();
+    var dt=S.lastSec ? Math.max(0, Math.min(60, (wall-S.lastSec)/1000)) : 0.5; S.lastSec=wall;   // seconds, with fractions (the tick runs twice a second)
+    var smp=S.samp; S.samp=[];
+    var ok=smp.filter(function(x){ return x>=0; }), s=S.sec;
+    s.total+=dt;
+    if(document.hidden){ s.hidden+=dt; S.run+=dt; meter(0, 'Portal hidden — come back to this tab'); }
+    else if(!ok.length){ s.nocam+=dt; S.run+=dt; meter(0, 'Camera off — turn it on'); }
+    else {
+      var m=ok.reduce(function(a, b){ return a+b; }, 0)/ok.length;
+      if(m>=MOVE_T){ s.moving+=dt; S.run=0; meter(m, 'Moving — great, keep going'); }
+      else { s.still+=dt; S.run+=dt; meter(m, 'Not moving'); }
+    }
+    var o=$('exr');
+    if(S.run>=STILL_S && !S.stillOn){ S.stillOn=true; S.beepAt=wall; s.nudges=(s.nudges||0)+1; if(o) o.classList.add('still'); beep(988,.3,.22); setTimeout(function(){ beep(988,.3,.22); }, 380); }
+    else if(S.stillOn && wall-(S.beepAt||0)>=10000){ S.beepAt=wall; beep(988,.25,.18); }
+    if(S.run===0 && S.stillOn){ S.stillOn=false; if(o) o.classList.remove('still'); }
+    var nd=$('exr-nudge'); if(nd) nd.textContent=document.hidden ? 'Come back to the portal' : (!ok.length ? 'Turn your camera on' : 'Keep moving!');
+    saveSec(sl);
+  }
+  function promote(sl){
+    S.lead=true; S.sec=loadSec(sl); S.run=0; S.lastSec=0; S.stillOn=false; S.began=false;
+    build(sl); camAttach(); ytStart();
+    S.samp=[]; clearInterval(S.sv); S.sv=setInterval(sample, 250);
+  }
+  function demote(sl){
+    S.lead=false; clearInterval(S.sv); S.sv=null;
+    try{ if(S.yt && S.yt.destroy) S.yt.destroy(); }catch(e){} S.yt=null;
+    camStop(); buildOther(sl);
+  }
+  function camStop(){
+    try{ if(S.pv) S.pv.srcObject=null; }catch(e){}
+    try{ if(S.own) S.own.getTracks().forEach(function(t){ t.stop(); }); }catch(e){} S.own=null; S.prev=null;
+  }
+
+  /* ── start / end ── */
+  function open(sl){
+    S.on=sl; S.lead=false; S.samp=[]; S.began=false; syncClock();
+    var started='exr_start_'+me()+'_'+sl.key;
+    if(!ls(started)){
+      ls(started, '1'); chime();
+      log('exercise_start', 0, sl.label+' exercise break started'+(running() ? '' : ' (no timer running)'));
+      try{ if('Notification' in window && Notification.permission==='granted') new Notification('Exercise break — '+sl.label, { body:'Stand up and follow the video on the portal for 5 minutes. The camera checks that you keep moving.', tag:'exr' }); }catch(e){}
+    }
+    if(holdLead(sl)) promote(sl); else buildOther(sl);
+    clearInterval(S.iv); S.iv=setInterval(tick, 500);
+    tick();
+  }
+  function finish(){
+    var sl=S.on; if(!sl) return;
+    if(S.lead) report(sl);
+    close();
+  }
+  function report(sl){
+    var key='exr_done_'+me()+'_'+sl.key; if(ls(key)) return; ls(key, '1');
+    var s0=S.sec||loadSec(sl), s={}; ['moving','still','nocam','hidden','total'].forEach(function(k){ s[k]=Math.round(s0[k]||0); }); s.nudges=s0.nudges||0;
+    var tot=Math.max(1, s.total), pct=s.moving/tot, kind;
+    if(s.moving+s.still < tot*0.2 && s.nocam >= tot*0.5) kind='exercise_no_camera';
+    else if(pct>=PASS) kind='exercise_done';
+    else if(pct>=PART) kind='exercise_partial';
+    else kind='exercise_not_done';
+    log(kind, s.moving, (sl.label+' exercise · moved '+s.moving+' of '+tot+' s ('+Math.round(pct*100)+'%) · still '+s.still+' s · camera off '+s.nocam+' s · portal hidden '+s.hidden+' s · "keep moving" '+(s.nudges||0)+'x · video '+(S.yt ? 'played' : 'not started')));
+    ls(sk(sl), null);
+    /* Dec 16 (Jeth): not done → −1 Conduct each time. Filed like the bio-break overstay (source auto_bio): 0.10 points = 1 Conduct
+       point, once per break (key), never past the 5-a-day cap (the server checks both). A VA with the admin's camera pass is not
+       charged for having no camera. Partly done is recorded only. */
+    var pass=false; try{ pass=typeof noCamPass==='function' && !!noCamPass(); }catch(e){}
+    var charge=(kind==='exercise_not_done') || (kind==='exercise_no_camera' && !pass);
+    if(charge && !sl.test){
+      try{
+        var emp=me(), nm=String((window._currentEmpData||{}).full_name||emp);
+        fetch(APPS_SCRIPT_URL+'?action=log_demerit&employee_id='+encodeURIComponent(emp)+'&full_name='+encodeURIComponent(nm)
+          +'&date='+encodeURIComponent(day())+'&category='+encodeURIComponent('Conduct')
+          +'&infraction='+encodeURIComponent('Exercise break not done ('+sl.label+') — '+(kind==='exercise_no_camera' ? 'camera off' : 'did not keep moving')+' (auto)')
+          +'&note='+encodeURIComponent('moved '+s.moving+' of '+tot+' s · portal hidden '+s.hidden+' s · camera off '+s.nocam+' s')
+          +'&points=0.10&by='+encodeURIComponent('Auto — exercise break')+'&source=auto_bio&key='+encodeURIComponent('exr-'+emp+'-'+sl.key)+'&_='+Date.now()).catch(function(){});
+      }catch(e){}
+      try{ if(typeof bumpDemeritDisplay==='function') bumpDemeritDisplay(0.10); }catch(e){}
+    }
+    try{ if(typeof showToast==='function') showToast(kind==='exercise_done' ? 'Exercise done — nice work. Back to it!' : charge ? 'Exercise not done — 1 Conduct point recorded.' : 'Exercise break is over.'); }catch(e){}
+  }
+  function close(){
+    clearInterval(S.iv); S.iv=null; clearInterval(S.sv); S.sv=null; clearTimeout(S.playChk); clearTimeout(S.muteTry);
+    try{ if(S.yt && S.yt.destroy) S.yt.destroy(); }catch(e){} S.yt=null;
+    camStop(); fsOff();
+    var o=$('exr'); if(o) o.remove();
+    if(S.on) ls(lk(S.on), null);
+    S.on=null; S.lead=false; S.stillOn=false; S.began=false; S.dur=0;
+  }
+
+  /* ── the clock ── */
+  function check(){
+    try{
+      if(!S.offAt) syncClock();
+      var sl=slotAt(now(), true);
+      if(!sl){ if(S.on && !S.on.test) finish(); return; }
+      if(S.on) return;
+      if(!authed() || !inShift()) return;
+      if(onLunch()){ var k='exr_skip_'+me()+'_'+sl.key; if(!ls(k)){ ls(k, '1'); log('exercise_skip_break', 0, sl.label+' exercise skipped — on lunch / a break task'); } return; }
+      if(ls('exr_done_'+me()+'_'+sl.key)) return;
+      open(sl);
+    }catch(e){}
+  }
+  setInterval(check, 2000);
+  document.addEventListener('visibilitychange', function(){ if(!document.hidden) check(); });
+  return { active:active, slotAt:slotAt, go:go, fs:fs, check:check, _S:S, _test:function(min, pre){ var t=now()+(pre==null?10000:pre); S.on=null; open({ start:t, end:t+(min||1)*60000, key:'test_'+t, label:'Test', test:true }); }, now:now };
+})();
+</script>
+<!-- EXERCISE BREAK · END -->
 <script src="call-coach.js?v=2" defer></script>
 </body>
 </html>
