@@ -7753,6 +7753,9 @@ var PFX=(function(){
    sheet) stay a hand pick, and meetings/training, exempt VAs and a tool that has not reported yet fall back to picking. */
 var TOOLCAT = {
   IDLE_WAIT: 2*60*1000, _idleSince: 0, _manual: '', _busy: false,
+  /* Dec 16: renamed Reddit model pairs (old pair key → new name) and a spelling-proof key for a pair ("Kaia 2 / Arya" = "Arya & Kaia 2") */
+  ALIAS: { 'arya|jade':'Arya & Kaia 2', 'jade':'Arya & Kaia 2' },
+  _mkey: function(v){ return String(v||'').split(/\s*(?:[\/\\|&+,;]|\s(?:and|x)\s)\s*/i).map(function(x){ return x.replace(/\s+/g,' ').trim().toLowerCase(); }).filter(Boolean).sort().join('|'); },
   /* the tasks each tool can report — anything else under a tool project stays a hand pick */
   KNOWN: {
     reddit: /^reddit (posting|warmup|account creation)( vysor)?$/i,
@@ -7794,9 +7797,18 @@ var TOOLCAT = {
       else P=projs.filter(function(x){ return /reddit/i.test(x) && /altz/i.test(x); })[0] || ((selProj && /reddit/i.test(selProj) && !/casey/i.test(selProj))?selProj:'');
       if(!P) return null;
       var cats=this.cats(P).filter(function(c){ return !TOOLG.THR.test(c); });
-      var toks=String(w.m||'').toLowerCase().split(/[^a-z0-9]+/).filter(function(t){ return t.length>=2 && t!=='reddit'; });
-      var C='', best=0;
-      cats.forEach(function(c){ var lc=' '+c.toLowerCase().replace(/[^a-z0-9]+/g,' ')+' ', n=0; toks.forEach(function(t){ if(lc.indexOf(' '+t+' ')>=0) n++; }); if(n>best){ best=n; C=c; } });
+      /* Dec 16 (Jeth): "Jade & Arya" is now "Arya & Kaia 2". The category whose name IS the model wins first; the old pair
+         still files under the new name; and on a word tie the category with no extra words wins ("Arya & Kaia 2" ≠ "Arya & Kaia"). */
+      var mRaw=String(w.m||'').trim(), mKey0=this._mkey(mRaw), mKey=mKey0;
+      if(this.ALIAS[mKey]){ mRaw=this.ALIAS[mKey]; mKey=this._mkey(mRaw); }
+      var C='', best=0, self=this;
+      [mKey, mKey0].forEach(function(k){ if(C || !k) return; cats.forEach(function(c){ if(!C && self._mkey(String(c).replace(/^\s*reddit\s*\(\s*/i,'').replace(/\s*\)\s*$/,''))===k) C=c; }); });
+      if(!C){
+        var toks=mRaw.toLowerCase().split(/[^a-z0-9]+/).filter(function(t){ return t.length>=1 && t!=='reddit'; });
+        cats.forEach(function(c){ var ws=c.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim().split(' ').filter(function(t){ return t && t!=='reddit'; }), n=0, extra=0;
+          ws.forEach(function(t){ if(toks.indexOf(t)>=0) n++; else extra++; });
+          var sc=n-extra*0.01; if(n>0 && sc>best){ best=sc; C=c; } });
+      }
       if(!C){ var rc=(typeof trkRunning!=='undefined' && trkRunning && trkRunning.project===P)?(trkRunning.category||''):''; C=(rc && cats.indexOf(rc)>=0)?rc:(cats[0]||''); }
       var base=w.k==='posting'?'Reddit Posting':(w.k==='creation'?'Reddit Account Creation':'Reddit Warmup');
       var ts=this.tasks(P, C), T='';
@@ -27451,7 +27463,7 @@ async function wfhSubmit(btn){
    hard-refresh — "I uploaded it twice and nothing changed." Now every open tab checks the
    server every 10 minutes; when a new build is detected it reloads itself — immediately if
    no task timer is running, or the moment the timer stops (never mid-task). */
-var PORTAL_BUILD='2026-12-14-A';
+var PORTAL_BUILD='2026-12-16-A';
 (function(){
   var pending=false;
   setInterval(function(){
@@ -34967,6 +34979,11 @@ var TA=(function(){
    this browser; a VA who was offline during the update sees it on their next sign-in. Add an entry here (newest
    first) with every build that changes something a VA will notice. */
 var PORTAL_NOTES=[
+  { build:'2026-12-16-A', version:'2026.12.16a', date:'December 16, 2026',
+    summary:'Reddit category renamed.',
+    items:[
+      'The Reddit category "Jade & Arya" is now called "Arya & Kaia 2". Your timer files that work under the new name by itself.'
+    ] },
   { build:'2026-12-14-A', version:'2026.12.14a', date:'December 14, 2026',
     summary:'Phone tasks and the camera.',
     items:[
