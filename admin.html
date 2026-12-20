@@ -3534,6 +3534,16 @@ async function pgPreview(){
       if(!_pd || !_pd.ok || !Array.isArray(_pd.rows)){ box.innerHTML='<div class="es" style="padding:10px 0;color:#f87171">Could not check which days have no approved End of Day'+((_pd&&_pd.error)?' ('+payEsc(_pd.error)+')':'')+'. Payslips from Nov 9 on leave those days out, so nothing is generated until this check answers. If the portal API is older than 2026-11-09c, run GitHub → jmb-backends → Actions → Deploy Apps Script backends, then Preview again.</div>'; return; }
       _pd.rows.forEach(function(x){ var id=String(x.employee_id); (_pend[id]=_pend[id]||[]).push({ d:x.date, h:(source==='attendance')?((+x.prod||0)+(+x.idle||0)):((+x.prod||0)+(incIdle?(+x.idle||0):0)) }); });
     }
+    /* Dec 20 (Jeth: "salary deduction on every late starting December 16 for both of the shift … depending on how many
+       minutes they are late"): ₱20 for 1–15 min · ₱30 for 16–30 · ₱50 for 31+, per late time-in, no grace; an excused late
+       (approved late dispute or excused shift) costs nothing. Read from portal API 2026-12-20a (late_pay). If the check
+       can't answer, nothing is generated — a payslip must never go out without its late deduction. */
+    var _late={};
+    if(to>=LATEPAY_FROM){
+      var _ld=null; try{ var _lr=await fetch(API+'?action=late_pay&from='+encodeURIComponent(from)+'&to='+encodeURIComponent(to)+'&_='+Date.now()); _ld=await _lr.json(); }catch(_le){}
+      if(!_ld || !_ld.ok || !Array.isArray(_ld.rows)){ box.innerHTML='<div class="es" style="padding:10px 0;color:#f87171">Could not read the late time-ins'+((_ld&&_ld.error)?' ('+payEsc(_ld.error)+')':'')+'. Payslips from Dec 16 take the late deduction off, so nothing is generated until this check answers. If the portal API is older than 2026-12-20a, run GitHub → jmb-backends → Actions → Deploy Apps Script backends, then Preview again.</div>'; return; }
+      _ld.rows.forEach(function(x){ _late[String(x.employee_id).toUpperCase()]=x; });
+    }
     var _pendH=function(id){ return (_pend[id]||[]).concat(_pend[String(id).toUpperCase()]||[]).filter(function(x,i,a){ return a.indexOf(x)===i; }).reduce(function(s2,x){ return s2+x.h; },0); };
     _pgRows=[];
     (payEmps||[]).forEach(function(e){
@@ -3551,7 +3561,10 @@ async function pgPreview(){
         shift = (ndH>=hours/2 || (typeof DOUBLE_SHIFT_ADM!=='undefined' && DOUBLE_SHIFT_ADM.indexOf(id.toUpperCase())>=0)) ? 'night' : 'morning';
       }
       var nightD = (ndH!==null) ? ndH*hourly*0.05 : (shift==='night' ? basic*0.05 : 0);
-      _pgRows.push({ id:id, name:e.full_name||id, hours:hours, hourly:hourly, shift:shift, basic:basic, nightD:nightD, ndH:ndH, ndUntimed:ndUntimed, incentive:0, gross:basic+nightD, held:_hold[id]||[], carry:_carry[id]||[], pend:(_pend[id]||_pend[String(id).toUpperCase()]||[]) });
+      var _L=_late[String(id).toUpperCase()]||null, _Ld=(_L&&Array.isArray(_L.days))?_L.days:[];
+      var lateDays=_Ld.filter(function(z){ return (+z.peso||0)>0; }).map(function(z){ return { d:String(z.date), m:(+z.mins||0), p:(+z.peso||0) }; });
+      var lateDed=lateDays.reduce(function(a,z){ return a+z.p; },0), lateExc=_Ld.filter(function(z){ return z.excused; }).length;
+      _pgRows.push({ id:id, name:e.full_name||id, hours:hours, hourly:hourly, shift:shift, basic:basic, nightD:nightD, ndH:ndH, ndUntimed:ndUntimed, incentive:0, lateDed:lateDed, lateDays:lateDays, lateExc:lateExc, gross:Math.max(0, basic+nightD-lateDed), held:_hold[id]||[], carry:_carry[id]||[], pend:(_pend[id]||_pend[String(id).toUpperCase()]||[]) });
     });
     var _hb='';
     if(HP.held.length || HP.carried.length){
@@ -3567,15 +3580,17 @@ async function pgPreview(){
     _pgPeriod=pgPeriodLabel(from,to);
     var totH=0,totG=0; _pgRows.forEach(function(x){ totH+=x.hours; totG+=x.gross; });
     var nightCount=_pgRows.filter(function(x){return x.nightD>0;}).length;
+    var lateTot=_pgRows.reduce(function(a,x){ return a+(x.lateDed||0); },0), lateCount=_pgRows.filter(function(x){ return (x.lateDed||0)>0; }).length;
     if(!ndByEmp) _hb='<div style="margin:12px 0 4px;padding:10px 12px;border-radius:10px;background:#fef2f2;border:1px solid #fecaca;font-size:12.5px;color:#991b1b;line-height:1.55"><b>Night differential is on the OLD rule here</b> (5% on all hours of night-shift VAs) — the portal API could not measure the 7 PM–7 AM hours. Deploy portal API 2026-11-03c (Actions → Deploy Apps Script backends), then compute again before generating.</div>'+_hb;
-    box.innerHTML=_hb+'<div style="font-size:12px;color:var(--t2);margin:12px 0 6px">Period <b style="color:var(--t1)">'+payEsc(_pgPeriod)+'</b> · '+_pgRows.length+' contractors ('+nightCount+' with night diff, 5% on hours 7 PM–7 AM) · '+totH.toFixed(1)+'h · <span id="pg-tot-gross">₱'+totG.toLocaleString(undefined,{maximumFractionDigits:2})+'</span> gross</div>'+
-      '<div class="tw"><table><thead><tr><th>Contractor</th><th>Shift</th><th>Hours</th><th>Basic</th><th>Night diff · 7 PM–7 AM</th><th>Incentive/s</th><th>Gross</th></tr></thead><tbody>'+
+    box.innerHTML=_hb+'<div style="font-size:12px;color:var(--t2);margin:12px 0 6px">Period <b style="color:var(--t1)">'+payEsc(_pgPeriod)+'</b> · '+_pgRows.length+' contractors ('+nightCount+' with night diff, 5% on hours 7 PM–7 AM) · '+totH.toFixed(1)+'h'+(to>=LATEPAY_FROM?(' · <span style="color:#dc2626">−₱'+lateTot.toLocaleString()+' late ('+lateCount+' contractor'+(lateCount===1?'':'s')+')</span>'):'')+' · <span id="pg-tot-gross">₱'+totG.toLocaleString(undefined,{maximumFractionDigits:2})+'</span> gross</div>'+
+      '<div class="tw"><table><thead><tr><th>Contractor</th><th>Shift</th><th>Hours</th><th>Basic</th><th>Night diff · 7 PM–7 AM</th><th>Late · from Dec 16</th><th>Incentive/s</th><th>Gross</th></tr></thead><tbody>'+
       _pgRows.map(function(x,i){
         var sh = x.shift==='night' ? '<span style="color:#a78bfa"><svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" style=\"vertical-align:-2px\"><path d=\"M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z\"/></svg> Night</span>' : '<span style="color:var(--t2)"><svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" style=\"vertical-align:-3px\"><circle cx=\"12\" cy=\"14\" r=\"4\"/><path d=\"M12 3v3M4 14H1M23 14h-3M2 20h20\"/></svg> Morning</span>';
         var _hn=(x.held||[]).map(function(z){ return '<div style="font-size:11px;color:#c2410c">⏸ '+payEsc(z.p)+' '+z.h.toFixed(2)+'h on hold → next cutoff</div>'; }).join('')+
                 (x.carry||[]).map(function(z){ return '<div style="font-size:11px;color:#15803d">➕ '+payEsc(z.p)+' '+z.h.toFixed(2)+'h from '+pholdFmt(z.f)+' – '+pholdFmt(z.t)+'</div>'; }).join('')+
                 ((x.pend||[]).length?'<div style="font-size:11px;color:#b45309">⏳ '+(x.pend.reduce(function(a,z){ return a+z.h; },0)).toFixed(2)+'h Pending, no approved End of Day: '+x.pend.map(function(z){ return pholdFmt(z.d); }).join(', ')+'</div>':'');
         return '<tr><td>'+payEsc(x.name)+_hn+'</td><td>'+sh+'</td><td>'+x.hours.toFixed(2)+'h</td><td>₱'+x.basic.toLocaleString(undefined,{maximumFractionDigits:2})+'</td><td>'+(x.nightD>0?('₱'+x.nightD.toLocaleString(undefined,{maximumFractionDigits:2})):'—')+(x.ndH!=null?('<div style="font-size:11px;color:var(--t3)">'+x.ndH.toFixed(2)+'h × 5%'+(x.ndUntimed>0.05?(' · '+x.ndUntimed.toFixed(2)+'h untimed, counted as day'):'')+'</div>'):'')+'</td>'+
+          '<td>'+((x.lateDed||0)>0?('<b style="color:#dc2626">−₱'+x.lateDed.toLocaleString()+'</b><div style="font-size:11px;color:var(--t3);line-height:1.45">'+x.lateDays.map(function(z){ return payEsc(pholdFmt(z.d))+' · '+z.m+' min · ₱'+z.p; }).join('<br>')+'</div>'):'—')+((x.lateExc||0)>0?('<div style="font-size:11px;color:#15803d">'+x.lateExc+' excused late'+(x.lateExc===1?'':'s')+' · ₱0</div>'):'')+'</td>'+
           '<td><input class="sinp" type="number" min="0" step="any" placeholder="0" value="" style="width:104px" oninput="pgIncChange('+i+',this.value)"></td>'+
           '<td id="pg-gross-'+i+'"><b>₱'+x.gross.toLocaleString(undefined,{maximumFractionDigits:2})+'</b></td></tr>';
       }).join('')+'</tbody></table></div>';
@@ -3586,12 +3601,13 @@ async function pgPreview(){
 function pgIncChange(i, val){
   var x=_pgRows[i]; if(!x) return;
   x.incentive=Math.max(0, parseFloat(val)||0);
-  x.gross=x.basic + x.nightD + x.incentive;
+  x.gross=Math.max(0, x.basic + x.nightD + x.incentive - (x.lateDed||0));   // Dec 20: late deduction comes off
   var cell=document.getElementById('pg-gross-'+i); if(cell) cell.innerHTML='<b>₱'+x.gross.toLocaleString(undefined,{maximumFractionDigits:2})+'</b>';
   var tot=_pgRows.reduce(function(s,r){ return s+r.gross; },0);
   var te=document.getElementById('pg-tot-gross'); if(te) te.textContent='₱'+tot.toLocaleString(undefined,{maximumFractionDigits:2});
 }
 var EODP_FROM='2026-11-09';
+var LATEPAY_FROM='2026-12-16';   // Dec 20 (Jeth): late pay deduction starts with the Dec 16 business day
 function eodpRange(){
   var f=document.getElementById('eodp-from'), t=document.getElementById('eodp-to');
   if(f && !f.value){ var d=new Date(Date.now()+8*3600000), y=d.getUTCFullYear(), m=('0'+(d.getUTCMonth()+1)).slice(-2), dd=d.getUTCDate();
@@ -3627,10 +3643,10 @@ async function pgGenerate(){
   if(!confirm('Generate '+_pgRows.length+' payslip(s) for '+_pgPeriod+'?\n\nExisting payslips for this exact period are updated (not duplicated). Paid ones keep their paid status.')) return;
   var btn=document.getElementById('pg-save'); btn.disabled=true; btn.textContent='Saving…';
   var ok=0,fail=0,failNames=[];
-  var payload=_pgRows.map(function(x){ var o={ employee_id:x.id, period:_pgPeriod, hours:x.hours, shift:x.shift, incentives:x.incentive||0, amount:Math.round((x.gross||0)*100)/100 }; if(x.ndH!=null) o.nd_hours=x.ndH; return o; });
+  var payload=_pgRows.map(function(x){ var o={ employee_id:x.id, period:_pgPeriod, hours:x.hours, shift:x.shift, incentives:x.incentive||0, amount:Math.round((x.gross||0)*100)/100, late_ded:Math.round((x.lateDed||0)*100)/100, late:(x.lateDays||[]) }; if(x.ndH!=null) o.nd_hours=x.ndH; return o; });
   function nameFor(id){ var z=_pgRows.filter(function(r){return r.id===id;})[0]; return z?z.name:id; }
   async function saveOne(x){   // per-row fallback with retry (used if batch is unavailable/errors)
-    for(var t=0;t<3;t++){ try{ var r=await fetch(API+'?action=add_payslip&employee_id='+encodeURIComponent(x.id)+'&period='+encodeURIComponent(_pgPeriod)+'&hours='+encodeURIComponent(x.hours)+'&shift='+encodeURIComponent(x.shift)+(x.ndH!=null?('&nd_hours='+encodeURIComponent(x.ndH)):'')+'&incentives='+encodeURIComponent(x.incentive||0)+'&amount='+encodeURIComponent(Math.round((x.gross||0)*100)/100)+'&_='+Date.now()); var d=await r.json(); if(d&&d.ok) return true; }catch(e){} await new Promise(function(res){ setTimeout(res,300*(t+1)); }); }
+    for(var t=0;t<3;t++){ try{ var r=await fetch(API+'?action=add_payslip&employee_id='+encodeURIComponent(x.id)+'&period='+encodeURIComponent(_pgPeriod)+'&hours='+encodeURIComponent(x.hours)+'&shift='+encodeURIComponent(x.shift)+(x.ndH!=null?('&nd_hours='+encodeURIComponent(x.ndH)):'')+'&incentives='+encodeURIComponent(x.incentive||0)+'&amount='+encodeURIComponent(Math.round((x.gross||0)*100)/100)+'&late_ded='+encodeURIComponent(Math.round((x.lateDed||0)*100)/100)+'&late='+encodeURIComponent(JSON.stringify(x.lateDays||[]))+'&_='+Date.now()); var d=await r.json(); if(d&&d.ok) return true; }catch(e){} await new Promise(function(res){ setTimeout(res,300*(t+1)); }); }
     return false;
   }
   async function perRow(){ ok=0;fail=0;failNames=[]; for(var i=0;i<_pgRows.length;i++){ var okk=await saveOne(_pgRows[i]); if(okk) ok++; else { fail++; failNames.push(_pgRows[i].name); } } }
@@ -3770,7 +3786,7 @@ async function loadPayslipsAdmin(){
         if(paid) _fs='paid';
         else if(_spl.length>1 && _totH>0) _fs=(_fH>=_totH-0.005) ? 'ready' : (_newH>0.005 ? 'partial' : 'waiting');
         else _fs=(_mainOk || (_totH>0 && _fH>=_totH-0.005)) ? 'ready' : 'waiting';
-        rows.push({empId:e.employee_id,archived:!!p.archived,name:e.full_name||e.employee_id,period:p.period||'',hours:p.hours||'',paid:paid,paid_date:p.paid_date||'',project:proj,funded:(_fs==='ready'),fstate:_fs,fShare:(_totH>0?_fH/_totH:0),fNewH:Math.round(_fH*100)/100,fNewP:_fP,fWaitP:_waitP,fWaitH:Math.round(_waitH*100)/100,split:_spl,locked:p.locked||null,rate:(p.locked&&p.locked.rate)||p.rate||e.rate||'',shift:p.shift||'',incentives:p.incentives||'',amount:p.amount||'',qr:e.bank_qr||'',gotyme:payBanks[e.employee_id]||'',deductions:(parseFloat(e.deductions!=null?e.deductions:e.deduction)||0),partials:_parts,partialPaid:Math.round(_partSum*100)/100,nd_hours:(p.nd_hours!==undefined?p.nd_hours:'')});
+        rows.push({empId:e.employee_id,archived:!!p.archived,name:e.full_name||e.employee_id,period:p.period||'',hours:p.hours||'',paid:paid,paid_date:p.paid_date||'',project:proj,funded:(_fs==='ready'),fstate:_fs,fShare:(_totH>0?_fH/_totH:0),fNewH:Math.round(_fH*100)/100,fNewP:_fP,fWaitP:_waitP,fWaitH:Math.round(_waitH*100)/100,split:_spl,locked:p.locked||null,rate:(p.locked&&p.locked.rate)||p.rate||e.rate||'',shift:p.shift||'',incentives:p.incentives||'',amount:p.amount||'',qr:e.bank_qr||'',gotyme:payBanks[e.employee_id]||'',deductions:(parseFloat(e.deductions!=null?e.deductions:e.deduction)||0),partials:_parts,partialPaid:Math.round(_partSum*100)/100,nd_hours:(p.nd_hours!==undefined?p.nd_hours:''),late_ded:(p.late_ded||''),late:(Array.isArray(p.late)?p.late:[])});
       });
     });
     /* Settled share minus what earlier ◐ tranches already sent → is anything payable now? (works even when an
@@ -3864,7 +3880,7 @@ function removeEmpQr(){
 }
 
 /* ── Pay modal: amount + bank QR for fast manual payment ── */
-function payAmt(r){ if(r.locked && parseFloat(r.locked.gross)>0) return parseFloat(r.locked.gross); var a=parseFloat(r.amount); if(!isNaN(a)&&a>0) return a; var rate=parseFloat(r.rate)||0,hours=parseFloat(r.hours)||0,basic=hours*rate/240,_nd=(r.nd_hours!==undefined&&r.nd_hours!=='')?parseFloat(r.nd_hours):NaN,night=!isNaN(_nd)?_nd*rate/240*0.05:((String(r.shift).toLowerCase()==='night')?basic*0.05:0),inc=parseFloat(r.incentives)||0; return basic+night+inc; }   // Nov 3: night diff by the hour when the payslip carries nd_hours
+function payAmt(r){ if(r.locked && parseFloat(r.locked.gross)>0) return parseFloat(r.locked.gross); var a=parseFloat(r.amount); if(!isNaN(a)&&a>0) return a; var rate=parseFloat(r.rate)||0,hours=parseFloat(r.hours)||0,basic=hours*rate/240,_nd=(r.nd_hours!==undefined&&r.nd_hours!=='')?parseFloat(r.nd_hours):NaN,night=!isNaN(_nd)?_nd*rate/240*0.05:((String(r.shift).toLowerCase()==='night')?basic*0.05:0),inc=parseFloat(r.incentives)||0; return Math.max(0, basic+night+inc-(parseFloat(r.late_ded)||0)); }   // Nov 3: night diff by the hour when the payslip carries nd_hours
 function payMoney(n){ return '₱'+(Number(n)||0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}); }
 function payNet(r){ return Math.max(0, payAmt(r)-(parseFloat(r.deductions)||0)); }
 /* What can be paid out right now: the rest of the slip when every client has settled, only the settled
@@ -3925,6 +3941,7 @@ function openPayModal(idx){
       (already>0?'<div style="font-size:10.5px;color:var(--t3);margin-top:3px;">◐ ₱'+already.toLocaleString()+' already sent'+(dedUsed>0?(' — that tranche already absorbed ₱'+dedUsed.toLocaleString()+' of the ₱'+ded.toLocaleString()+' deduction'):'')+'.</div>':'')+
       (ded>0?'<div style="font-size:10.5px;color:var(--t3);margin-top:3px;">Deduction applied here only — the contractor\'s payslip still shows the gross.</div>':'')
     : '';
+  if((parseFloat(r.late_ded)||0)>0) breakdown+='<div style="font-size:11px;color:#b91c1c;margin-top:4px;">Late deduction already taken off this payslip: −'+payMoney(parseFloat(r.late_ded))+((r.late&&r.late.length)?(' ('+r.late.length+' late day'+(r.late.length===1?'':'s')+')'):'')+'.</div>';
   /* Not every client has settled → say so before the whole amount, and offer the settled share instead. */
   var notAll='';
   if(r.fstate==='partial'){

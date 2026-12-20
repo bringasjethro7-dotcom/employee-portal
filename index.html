@@ -11005,7 +11005,8 @@ function renderPayslipList(data) {
     var isNight    = _ndH !== null ? _ndH > 0 : (p.shift || '').toLowerCase() === 'night';
     var nightD     = _ndH !== null ? _ndH * slipHourly * 0.05 : (isNight ? basicP * 0.05 : 0);
     var incentive  = p.incentives ? parseFloat(p.incentives) : 0;
-    var totalP     = basicP + nightD + incentive;
+    var lateDed    = parseFloat(p.late_ded) || 0;   // Dec 20: late pay deduction (from the Dec 16 business day)
+    var totalP     = Math.max(0, basicP + nightD + incentive - lateDed);
     if (p.locked && parseFloat(p.locked.gross) >= 0) totalP = parseFloat(p.locked.gross);   // paid = locked: never recomputed (Oct 8)
     var grossFmt   = formatMoney(totalP);
     var hrsFmt     = hours !== null ? hours + ' hrs' : '—';
@@ -11044,8 +11045,14 @@ function openPayslip(idx) {
   var incentives     = p.incentives ? parseFloat(p.incentives) : 0;
   var incentiveLabel = p.incentive_label || 'Incentives';
 
+  /* Dec 20 (Jeth): late pay deduction — ₱20 for 1–15 min, ₱30 for 16–30, ₱50 for 31+ per late time-in, from Dec 16.
+     The payslip keeps the total (late_ded) and the days (late: [{d, m, p}]). */
+  var lateDed  = _lk && _lk.late_ded != null ? (parseFloat(_lk.late_ded) || 0) : (parseFloat(p.late_ded) || 0);
+  var lateDays = Array.isArray(p.late) ? p.late : [];
+  function _lateDay(z){ try{ return new Date(String(z.d)+'T00:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric'}); }catch(e){ return String(z.d); } }
+
   // Total
-  var totalPay = _lk ? (parseFloat(_lk.gross) || 0) : (basicPay + nightDiff + incentives);
+  var totalPay = _lk ? (parseFloat(_lk.gross) || 0) : Math.max(0, basicPay + nightDiff + incentives - lateDed);
   var now = new Date();
 
   var nightDiffRow = isNightShift ? `
@@ -11060,6 +11067,13 @@ function openPayslip(idx) {
             <td>${incentiveLabel}</td>
             <td>—</td>
             <td style="text-align:right;">${formatMoney(incentives)}</td>
+          </tr>` : '';
+
+  var lateRow = lateDed > 0 ? `
+          <tr>
+            <td style="color:#dc2626;">Late Deductions</td>
+            <td style="color:#888;font-size:12px;">${lateDays.length ? (lateDays.length + ' late time-in' + (lateDays.length===1?'':'s')) : 'Late time-ins'}</td>
+            <td style="text-align:right;color:#dc2626;">−${formatMoney(lateDed)}</td>
           </tr>` : '';
 
   var doc = document.getElementById('payslip-doc');
@@ -11093,6 +11107,7 @@ function openPayslip(idx) {
           '</tr>' +
           nightDiffRow +
           incentivesRow +
+          lateRow +
           '<tr style="border-top:1px solid #eee;">' +
             '<td colspan="3" style="padding:4px 0;"></td>' +
           '</tr>' +
@@ -11107,9 +11122,11 @@ function openPayslip(idx) {
         '</span>' +
       '</div>' +
 
-      (isNightShift || incentives > 0 ? '<div style="margin-top:10px;font-size:11px;color:#888;line-height:1.8;">' +
+      (isNightShift || incentives > 0 || lateDed > 0 ? '<div style="margin-top:10px;font-size:11px;color:#888;line-height:1.8;">' +
         (isNightShift ? '<div>Night Differential: ' + formatMoney(nightDiff) + (ndHours !== null ? ' (5% on ' + ndHours.toFixed(2) + ' h worked 7 PM–7 AM)' : ' (5% of basic pay)') + '</div>' : '') +
         (incentives > 0 ? '<div>' + incentiveLabel + ': ' + formatMoney(incentives) + '</div>' : '') +
+        (lateDed > 0 ? '<div style="color:#b91c1c;">Late Deductions: −' + formatMoney(lateDed) + (lateDays.length ? ' (' + lateDays.map(function(z){ return _lateDay(z) + ' · ' + (Number(z.m)||0) + ' min · ₱' + (Number(z.p)||0); }).join(', ') + ')' : '') + '</div>' +
+          '<div>Late is counted from 7:30 AM (morning) or 7:30 PM (night): 1–15 min ₱20 · 16–30 min ₱30 · 31 min or more ₱50.</div>' : '') +
         '</div>' : '') +
 
       '<div class="ps-footer">' +
@@ -27464,7 +27481,7 @@ async function wfhSubmit(btn){
    hard-refresh — "I uploaded it twice and nothing changed." Now every open tab checks the
    server every 10 minutes; when a new build is detected it reloads itself — immediately if
    no task timer is running, or the moment the timer stops (never mid-task). */
-var PORTAL_BUILD='2026-12-16-B';
+var PORTAL_BUILD='2026-12-20-A';
 (function(){
   var pending=false;
   setInterval(function(){
@@ -34980,6 +34997,15 @@ var TA=(function(){
    this browser; a VA who was offline during the update sees it on their next sign-in. Add an entry here (newest
    first) with every build that changes something a VA will notice. */
 var PORTAL_NOTES=[
+  { build:'2026-12-20-A', version:'2026.12.20a', date:'December 20, 2026',
+    summary:'Late time-ins now cost pay.',
+    items:[
+      'From December 16, every late time-in takes money off your pay. This counts for both the morning and the night shift.',
+      'Late means timing in after 7:30 AM (morning) or after 7:30 PM (night). There are no grace minutes.',
+      '1 to 15 minutes late: ₱20. 16 to 30 minutes late: ₱30. 31 minutes or more: ₱50. This is taken once for each late day.',
+      'If your late is excused (an approved late dispute, or a whole shift excused by the company), nothing is taken.',
+      'Your payslip shows each late day under Late Deductions, with the minutes and the amount.'
+    ] },
   { build:'2026-12-16-B', version:'2026.12.16b', date:'December 16, 2026',
     summary:'Exercise break at 2:30.',
     items:[
