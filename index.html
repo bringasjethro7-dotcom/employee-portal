@@ -11048,7 +11048,15 @@ function openPayslip(idx) {
   /* Dec 20 (Jeth): late pay deduction — ₱20 for 1–15 min, ₱30 for 16–30, ₱50 for 31+ per late time-in, from Dec 16.
      The payslip keeps the total (late_ded) and the days (late: [{d, m, p}]). */
   var lateDed  = _lk && _lk.late_ded != null ? (parseFloat(_lk.late_ded) || 0) : (parseFloat(p.late_ded) || 0);
-  var lateDays = Array.isArray(p.late) ? p.late : [];
+  var lateAll  = Array.isArray(p.late) ? p.late : [];
+  /* Dec 20 (Jeth: "AWOL is 1,000 pesos"): AWOL days (a:1) travel in the same list and total; shown on their own line. */
+  var awolDays = lateAll.filter(function(z){ return z && z.a; }), lateDays = lateAll.filter(function(z){ return z && !z.a && !z.b; });
+  /* Dec 21 (Jeth): on-time give-back — after a late, each on-time day gives back ₱10, ₱20, ₱30, ₱40, then ₱50 (b:1, p < 0). */
+  var backDays = lateAll.filter(function(z){ return z && z.b; });
+  var backAmt  = backDays.reduce(function(s, z){ return s - (Number(z.p) || 0); }, 0);
+  var awolDed  = awolDays.reduce(function(s, z){ return s + (Number(z.p) || 0); }, 0);
+  var lateOnly = Math.max(0, lateDed - awolDed);
+  var lateGrossShown = backAmt > 0 ? lateDays.reduce(function(s, z){ return s + (Number(z.p) || 0); }, 0) : lateOnly;
   function _lateDay(z){ try{ return new Date(String(z.d)+'T00:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric'}); }catch(e){ return String(z.d); } }
 
   // Total
@@ -11069,12 +11077,22 @@ function openPayslip(idx) {
             <td style="text-align:right;">${formatMoney(incentives)}</td>
           </tr>` : '';
 
-  var lateRow = lateDed > 0 ? `
+  var lateRow = (lateGrossShown > 0 ? `
           <tr>
             <td style="color:#dc2626;">Late Deductions</td>
             <td style="color:#888;font-size:12px;">${lateDays.length ? (lateDays.length + ' late time-in' + (lateDays.length===1?'':'s')) : 'Late time-ins'}</td>
-            <td style="text-align:right;color:#dc2626;">−${formatMoney(lateDed)}</td>
-          </tr>` : '';
+            <td style="text-align:right;color:#dc2626;">−${formatMoney(lateGrossShown)}</td>
+          </tr>` : '') + (backAmt > 0 ? `
+          <tr>
+            <td style="color:#15803d;">On-time Give-back</td>
+            <td style="color:#888;font-size:12px;">${backDays.length} on-time day${backDays.length===1?'':'s'} after a late</td>
+            <td style="text-align:right;color:#15803d;">+${formatMoney(backAmt)}</td>
+          </tr>` : '') + (awolDed > 0 ? `
+          <tr>
+            <td style="color:#dc2626;">AWOL Deductions</td>
+            <td style="color:#888;font-size:12px;">${awolDays.length} day${awolDays.length===1?'':'s'} absent with no leave filed</td>
+            <td style="text-align:right;color:#dc2626;">−${formatMoney(awolDed)}</td>
+          </tr>` : '');
 
   var doc = document.getElementById('payslip-doc');
   doc.innerHTML =
@@ -11125,8 +11143,12 @@ function openPayslip(idx) {
       (isNightShift || incentives > 0 || lateDed > 0 ? '<div style="margin-top:10px;font-size:11px;color:#888;line-height:1.8;">' +
         (isNightShift ? '<div>Night Differential: ' + formatMoney(nightDiff) + (ndHours !== null ? ' (5% on ' + ndHours.toFixed(2) + ' h worked 7 PM–7 AM)' : ' (5% of basic pay)') + '</div>' : '') +
         (incentives > 0 ? '<div>' + incentiveLabel + ': ' + formatMoney(incentives) + '</div>' : '') +
-        (lateDed > 0 ? '<div style="color:#b91c1c;">Late Deductions: −' + formatMoney(lateDed) + (lateDays.length ? ' (' + lateDays.map(function(z){ return _lateDay(z) + ' · ' + (Number(z.m)||0) + ' min · ₱' + (Number(z.p)||0); }).join(', ') + ')' : '') + '</div>' +
+        (lateGrossShown > 0 ? '<div style="color:#b91c1c;">Late Deductions: −' + formatMoney(lateGrossShown) + (lateDays.length ? ' (' + lateDays.map(function(z){ return _lateDay(z) + ' · ' + (Number(z.m)||0) + ' min · ₱' + (Number(z.p)||0); }).join(', ') + ')' : '') + '</div>' +
           '<div>Late is counted from 7:30 AM (morning) or 7:30 PM (night): 1–15 min ₱20 · 16–30 min ₱30 · 31 min or more ₱50.</div>' : '') +
+        (backAmt > 0 ? '<div style="color:#15803d;">On-time Give-back: +' + formatMoney(backAmt) + ' (' + backDays.map(function(z){ return _lateDay(z) + ' · day ' + (Number(z.s)||1) + ' · ₱' + Math.abs(Number(z.p)||0); }).join(', ') + ')</div>' +
+          '<div>After a late, each on-time day in a row gives back ₱10, ₱20, ₱30, ₱40, then ₱50 a day, up to the late deductions on this payslip. A late or a missed work day starts the count again.</div>' : '') +
+        (awolDed > 0 ? '<div style="color:#b91c1c;">AWOL Deductions: −' + formatMoney(awolDed) + ' (' + awolDays.map(_lateDay).join(', ') + ')</div>' +
+          '<div>AWOL is a scheduled work day with no time-in and no leave filed: ₱1,000 per day.</div>' : '') +
         '</div>' : '') +
 
       '<div class="ps-footer">' +
@@ -27481,7 +27503,7 @@ async function wfhSubmit(btn){
    hard-refresh — "I uploaded it twice and nothing changed." Now every open tab checks the
    server every 10 minutes; when a new build is detected it reloads itself — immediately if
    no task timer is running, or the moment the timer stops (never mid-task). */
-var PORTAL_BUILD='2026-12-20-A';
+var PORTAL_BUILD='2026-12-21-A';
 (function(){
   var pending=false;
   setInterval(function(){
@@ -34997,6 +35019,23 @@ var TA=(function(){
    this browser; a VA who was offline during the update sees it on their next sign-in. Add an entry here (newest
    first) with every build that changes something a VA will notice. */
 var PORTAL_NOTES=[
+  { build:'2026-12-21-A', version:'2026.12.21a', date:'December 21, 2026',
+    summary:'Earn back your late deductions by being on time.',
+    items:[
+      'After a late, each on-time day in a row gives part of the deduction back: ₱10 on the first day, ₱20 on the second, ₱30, ₱40, then ₱50 a day.',
+      'You can earn back up to the late deductions on the same payslip, never more.',
+      'A new late, or any scheduled work day you miss (including a leave), starts the count again from ₱10. Rest days do not.',
+      'AWOL deductions are not given back.',
+      'Your payslip shows the amount under On-time Give-back. This starts today, December 21.'
+    ] },
+  { build:'2026-12-20-B', version:'2026.12.20b', date:'December 20, 2026',
+    summary:'AWOL now costs ₱1,000.',
+    items:[
+      'From December 21, missing a scheduled work day without filing a leave is AWOL.',
+      'Each AWOL day takes ₱1,000 off your pay.',
+      'If you filed a leave for that day, it is not AWOL, even if the leave is still pending or was not approved.',
+      'Your payslip shows each AWOL day under AWOL Deductions.'
+    ] },
   { build:'2026-12-20-A', version:'2026.12.20a', date:'December 20, 2026',
     summary:'Late time-ins now cost pay.',
     items:[
