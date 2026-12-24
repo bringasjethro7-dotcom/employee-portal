@@ -3786,6 +3786,7 @@ async function loadPayslipsAdmin(){
         if(paid) _fs='paid';
         else if(_spl.length>1 && _totH>0) _fs=(_fH>=_totH-0.005) ? 'ready' : (_newH>0.005 ? 'partial' : 'waiting');
         else _fs=(_mainOk || (_totH>0 && _fH>=_totH-0.005)) ? 'ready' : 'waiting';
+        if(p.kind==='bonus'){ _fs=paid?'paid':'ready'; proj='Christmas bonus'; _spl=[]; _fH=0; _fP=[]; _waitP=[]; _waitH=0; }   // Dec 24: bonus slip — fixed amount, no client to wait on
         rows.push({empId:e.employee_id,archived:!!p.archived,name:e.full_name||e.employee_id,period:p.period||'',hours:p.hours||'',paid:paid,paid_date:p.paid_date||'',project:proj,funded:(_fs==='ready'),fstate:_fs,fShare:(_totH>0?_fH/_totH:0),fNewH:Math.round(_fH*100)/100,fNewP:_fP,fWaitP:_waitP,fWaitH:Math.round(_waitH*100)/100,split:_spl,locked:p.locked||null,rate:(p.locked&&p.locked.rate)||p.rate||e.rate||'',shift:p.shift||'',incentives:p.incentives||'',amount:p.amount||'',qr:e.bank_qr||'',gotyme:payBanks[e.employee_id]||'',deductions:(parseFloat(e.deductions!=null?e.deductions:e.deduction)||0),partials:_parts,partialPaid:Math.round(_partSum*100)/100,nd_hours:(p.nd_hours!==undefined?p.nd_hours:''),late_ded:(p.late_ded||''),late:(Array.isArray(p.late)?p.late:[])});
       });
     });
@@ -4208,7 +4209,7 @@ function payBoardRender(){
     var state=r.paid?(r._failed?'failed':(r._sending?'sending':'paid')):(r.fstate==='ready'?'ready':(part?'partial':'waiting'));
     return '<div class="pb-card '+state+(PB.open===id?' focus':'')+'" data-id="'+id+'">'+
       '<div class="pb-top"><div class="pb-name">'+payEsc(r.name)+'</div><div class="pb-period">'+payEsc(r.period||'—')+(r.hours?' · '+payEsc(String(r.hours))+' h':'')+'</div>'+
-        (r.project?'<div class="pb-proj">'+payEsc(r.project)+(state==='ready'?' <i>invoice paid</i>':(state==='partial'?' <i class="p">part funded</i>':(state==='waiting'?' <i class="w">awaiting invoice</i>':'')))+'</div>':'')+'</div>'+
+        (r.project?'<div class="pb-proj">'+payEsc(r.project)+(state==='ready'?(r.project==='Christmas bonus'?' <i>gift from Jeth</i>':' <i>invoice paid</i>'):(state==='partial'?' <i class="p">part funded</i>':(state==='waiting'?' <i class="w">awaiting invoice</i>':'')))+'</div>':'')+'</div>'+
       '<div class="pb-qr" onclick="payBoardFocus(\''+id+'\')" title="'+(r.paid?'':'Hover (or tap) to reveal the QR')+'">'+qr+(r.paid?'':'<span class="pb-veil">'+veil+'</span>')+'</div>'+
       '<div class="pb-amt"><span>'+payMoney(toPay)+'</span>'+(r.paid?'':'<button class="bsm" title="Copy amount" onclick="pgCopy(\''+toPay.toFixed(2)+'\')">⧉</button>')+'</div>'+
       (part?'<div class="pb-note pb-part">Settled: '+payEsc(r.fNewP.join(', '))+' ('+r.fNewH.toFixed(2)+'h)<br>Not yet: '+payEsc(r.fWaitP.join(', '))+' ('+r.fWaitH.toFixed(2)+'h) · '+payMoney(Math.max(0,left-toPay))+' later</div>':'')+

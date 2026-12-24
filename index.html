@@ -10998,6 +10998,7 @@ function renderPayslipList(data) {
   if (head) head.style.gridTemplateColumns = '1fr 0.7fr 1fr 100px 100px';
 
   payslipList.innerHTML = payslips.map((p, i) => {
+    if (p.kind === 'bonus' && !p.paid) return '';   // Dec 24: a bonus shows once it is released (marked paid)
     var hours      = p.hours ? parseFloat(p.hours) : null;
     var slipHourly = (parseFloat(p.rate) > 0) ? parseFloat(p.rate) / 240 : hourlyRate;   // each payslip keeps the rate of its own cutoff
     var basicP     = hours !== null ? hours * slipHourly : (p.amount ? parseFloat(p.amount) : 0);
@@ -11012,7 +11013,7 @@ function renderPayslipList(data) {
     var hrsFmt     = hours !== null ? hours + ' hrs' : '—';
 
     return '<div class="payslip-row" style="grid-template-columns:1fr 0.7fr 1fr 100px 100px;">' +
-      '<span class="payslip-period">' + (p.period||'—') + (isNight ? ' <span style="font-size:10px;color:var(--orange-3);">🌙</span>' : '') + '</span>' +
+      '<span class="payslip-period">' + (p.kind === 'bonus' ? '<b style="color:#15803d;">Bonus · </b>' : '') + (p.period||'—') + (isNight ? ' <span style="font-size:10px;color:var(--orange-3);">🌙</span>' : '') + '</span>' +
       '<span class="payslip-amount">' + hrsFmt + '</span>' +
       '<span class="payslip-amount" style="filter:blur(5px);user-select:none;transition:filter 0.3s;" onmouseenter="this.style.filter=\'none\'" onmouseleave="this.style.filter=\'blur(5px)\'">' + grossFmt + '</span>' +
       '<span class="payslip-status">' + (function(){
@@ -11105,7 +11106,7 @@ function openPayslip(idx) {
       '<div style="text-align:right;font-size:12px;color:rgba(255,255,255,0.5);">Generated ' + now.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}) + '</div>' +
     '</div>' +
 
-    '<div class="ps-title">Payslip</div>' +
+    '<div class="ps-title">' + (p.kind === 'bonus' ? 'Bonus' : 'Payslip') + '</div>' +
 
     '<div class="ps-body">' +
       '<div class="ps-emp-info">' +
@@ -11119,8 +11120,8 @@ function openPayslip(idx) {
         '<thead><tr><th>Description</th><th>Details</th><th style="text-align:right;">Amount</th></tr></thead>' +
         '<tbody>' +
           '<tr>' +
-            '<td><strong>Basic Pay</strong></td>' +
-            '<td style="color:#888;font-size:12px;">' + (hours !== null ? hours + ' hrs @ ' + formatMoney(hourly) + '/hr' : '—') + '</td>' +
+            '<td><strong>' + (p.kind === 'bonus' ? 'Christmas Bonus' : 'Basic Pay') + '</strong></td>' +
+            '<td style="color:#888;font-size:12px;">' + (p.kind === 'bonus' ? (p.note || 'A personal gift from Jeth') : (hours !== null ? hours + ' hrs @ ' + formatMoney(hourly) + '/hr' : '—')) + '</td>' +
             '<td style="text-align:right;" class="ps-salary-cell"><span style="filter:blur(5px);user-select:none;">' + formatMoney(basicPay) + '</span></td>' +
           '</tr>' +
           nightDiffRow +
@@ -27503,7 +27504,7 @@ async function wfhSubmit(btn){
    hard-refresh — "I uploaded it twice and nothing changed." Now every open tab checks the
    server every 10 minutes; when a new build is detected it reloads itself — immediately if
    no task timer is running, or the moment the timer stops (never mid-task). */
-var PORTAL_BUILD='2026-12-21-A';
+var PORTAL_BUILD='2026-12-24-A';
 (function(){
   var pending=false;
   setInterval(function(){
@@ -35019,6 +35020,12 @@ var TA=(function(){
    this browser; a VA who was offline during the update sees it on their next sign-in. Add an entry here (newest
    first) with every build that changes something a VA will notice. */
 var PORTAL_NOTES=[
+  { build:'2026-12-24-A', version:'2026.12.24a', date:'December 24, 2026',
+    summary:'Holiday shifts and bonuses on your payslips.',
+    items:[
+      'The company holiday shifts (Dec 23 night to Dec 25 morning, and Dec 31 night to Jan 1 morning) are never counted as absent, late or AWOL.',
+      'Bonuses now show in your Payslips tab with their own slip once they are released.'
+    ] },
   { build:'2026-12-21-A', version:'2026.12.21a', date:'December 21, 2026',
     summary:'Earn back your late deductions by being on time.',
     items:[
