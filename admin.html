@@ -1975,9 +1975,23 @@ var _adminEntered=false;
    missing) nothing is seeded and every panel simply uses its normal path. */
 var adminFeed={ url:'', exp:0, at:0, ok:0, fail:0, timer:null };
 function _afSeed(urlPart, obj){ try{ if(obj && !obj.error) _jCache[_jKey(API+'?action='+urlPart)]={ t:Date.now(), txt:JSON.stringify(obj), feed:true }; }catch(_e){} }
+/* Dec 28 (Jeth, iPad: "a lot of fetching error … so slow … the backend took over 60 seconds"): the fast path could not recover
+   once it was lost. The heartbeat that makes the server publish the snapshot went through BOTH read gates on the lowest
+   lane — so when the console fell back to slow direct reads (two or three heavy calls holding every slot for a minute
+   or more), the heartbeat never got a turn, the snapshot was never published again, and the console stayed slow until
+   it was reopened. The heartbeat and the snapshot link now go out on their own channel (XHR — neither gate sees it). */
+function _afXhr(url, timeout){
+  return new Promise(function(res, rej){
+    try{
+      var x=new XMLHttpRequest(); x.open('GET', url+(ADM_SESS && !/[?&]sess=/.test(url)?'&sess='+encodeURIComponent(ADM_SESS):''), true); x.timeout=timeout||45000;
+      x.onload=function(){ res(String(x.responseText||'')); }; x.onerror=function(){ rej(new Error('network')); }; x.ontimeout=function(){ rej(new Error('timeout')); };
+      x.send();
+    }catch(e){ rej(e); }
+  });
+}
 async function adminFeedUrl(){
   if(!PASS && !ADM_SESS){ adminFeed.err='locked'; return false; }   /* Oct 15: never prompt from a background timer — the owner token works here too */
-  try{ var r=await jGet(API+'?action=admin_feed_url&pass='+encodeURIComponent(PASS||'')+'&_='+Date.now(), 0, 30000); var d=await r.json();
+  try{ var d=JSON.parse(await _afXhr(API+'?action=admin_feed_url&pass='+encodeURIComponent(PASS||'')+'&_='+Date.now(), 45000));
     if(d && d.ok && d.url){ adminFeed.url=d.url; adminFeed.exp=d.exp||0; try{ sessionStorage.setItem('adm_feed', JSON.stringify({ url:d.url, exp:d.exp })); }catch(_s){} return true; }
     adminFeed.err=(d&&d.error)||'no url'; return false;
   }catch(e){ adminFeed.err=String(e&&e.message||e); return false; }
@@ -1990,7 +2004,7 @@ async function adminFeedTick(){
     var r=await fetch(adminFeed.url, ctl?{ signal:ctl.signal, cache:'no-store' }:{ cache:'no-store' }); clearTimeout(to);
     if(r.status===400 || r.status===403){ adminFeed.url=''; return; }   // signature expired/revoked → mint again next tick
     var snap=await r.json(); var at=Date.parse(snap&&snap.at||'')||0;
-    if(!snap || !snap.ok || (Date.now()-at) > 3*60*1000){ adminFeed.stale=true; return; }   // too old to trust — leave the normal path alone
+    if(!snap || !snap.ok || (Date.now()-at) > 3*60*1000){ adminFeed.stale=true; adminFeed.staleAt=at; try{ _afxPaintFeed(); }catch(_p){} try{ _afBeat(true); }catch(_b){} return; }   // too old to trust — leave the normal path alone
     // zero-glitch rule: after a write (approve, resolve…) only a snapshot published AFTER it may seed, so an
     // approved item can never pop back for a minute; after 3 min the rule lapses (clock skew safety).
     if(adminFeed.lastBust && at < adminFeed.lastBust && (Date.now()-adminFeed.lastBust) < 3*60*1000) return;
@@ -2007,7 +2021,21 @@ async function adminFeedTick(){
     try{ _afxPaintFeed(); }catch(_p){}
   }catch(e){ adminFeed.fail++; }
 }
-function _afxPaintFeed(){ var el=document.getElementById('afx-feed'); if(!el){ el=document.createElement('span'); el.id='afx-feed'; el.style.cssText='position:fixed;left:10px;bottom:10px;z-index:9000;font:600 10.5px Inter,sans-serif;color:#047857;background:#ecfdf5;border:1px solid rgba(4,120,87,.25);border-radius:100px;padding:2px 8px;opacity:.85;pointer-events:none;'; document.body.appendChild(el); } var age=Math.round((Date.now()-adminFeed.at)/1000); el.textContent='⚡ live snapshot · '+age+'s'; el.style.display=adminFeed.at?'':'none'; }
+function _afxPaintFeed(){ var el=document.getElementById('afx-feed'); if(!el){ el=document.createElement('span'); el.id='afx-feed'; el.style.cssText='position:fixed;left:10px;bottom:10px;z-index:9000;font:600 10.5px Inter,sans-serif;color:#047857;background:#ecfdf5;border:1px solid rgba(4,120,87,.25);border-radius:100px;padding:2px 8px;opacity:.85;pointer-events:none;'; document.body.appendChild(el); } var age=Math.round((Date.now()-adminFeed.at)/1000);
+  if(adminFeed.stale){ el.textContent='slow mode · reconnecting the live snapshot…'; el.style.color='#92400e'; el.style.background='#fffbeb'; el.style.borderColor='rgba(146,64,14,.3)'; el.style.display=''; return; }
+  el.style.color='#047857'; el.style.background='#ecfdf5'; el.style.borderColor='rgba(4,120,87,.25)';
+  el.textContent='⚡ live snapshot · '+age+'s'; el.style.display=adminFeed.at?'':'none'; }
+var _afBeatBusy=0, _afBeatOk=0;
+function _afBeat(now){
+  if(document.hidden || (!PASS && !ADM_SESS)) return;
+  var t=Date.now(); if(_afBeatBusy && t-_afBeatBusy<70000) return;            // one heartbeat in flight at a time
+  if(!now && _afBeatOk && t-_afBeatOk<40000) return;                           // the last good one is recent
+  if(now && _afBeatOk && t-_afBeatOk<15000) return;
+  _afBeatBusy=t;
+  _afXhr(API+'?action=admin_watch&pass='+encodeURIComponent(PASS||'')+'&_='+t, 60000)
+    .then(function(txt){ _afBeatBusy=0; try{ var d=JSON.parse(txt); adminFeed.kick=d; if(d && !d.error){ _afBeatOk=Date.now(); if(d.published || d.fresh) adminFeedTick(); } else if(d && d.error==='UNAUTHORIZED'){ try{ admLocked(); }catch(_l){} } }catch(_j){} },
+          function(){ _afBeatBusy=0; });
+}
 function adminFeedStart(){
   try{ var c=JSON.parse(sessionStorage.getItem('adm_feed')||'null'); if(c && c.url && c.exp>Date.now()+60000){ adminFeed.url=c.url; adminFeed.exp=c.exp; } }catch(_e){}
   adminFeedTick();
@@ -2015,13 +2043,9 @@ function adminFeedStart(){
   /* Heartbeat (Oct 20): sent at open and every minute while the console is visible. From backend 20a the heartbeat
      itself republishes the snapshot when it is over 45 s old, so the dashboard reads the ~100 ms CDN copy instead of
      queueing behind admin_bootstrap. Background lane, never blocks a panel; a fresh publish is read right away. */
-  var _afWatch=function(){
-    if(document.hidden || (!PASS && !ADM_SESS)) return;
-    _jText(API+'?action=admin_watch&pass='+encodeURIComponent(PASS||'')+'&_='+Date.now(), 1, 45000, 400, 2)
-      .then(function(t){ try{ var d=JSON.parse(t); adminFeed.kick=d; if(d && (d.published || d.fresh)) adminFeedTick(); }catch(_j){} }, function(){});
-  };
+  var _afWatch=function(){ _afBeat(false); };
   setTimeout(_afWatch, 1500);
-  setInterval(_afWatch, 60*1000);
+  setInterval(_afWatch, 30*1000);   /* Dec 28: checked every 30 s; _afBeat sends at most one a time and skips while the last good one is under 40 s old */
   document.addEventListener('visibilitychange', function(){ if(!document.hidden){ adminFeedTick(); _afWatch(); } });
 }
 function enterAdmin(){
