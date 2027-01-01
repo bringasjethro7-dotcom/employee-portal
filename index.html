@@ -9274,7 +9274,9 @@ function renderDashboard(data) {
   // Rendered as an <img> (not a CSS background) because Drive links load reliably as images.
   try {
     var heroPortrait = document.getElementById('hero-portrait');
-    var _hp = String(data.hero_photo || data.portrait || data.ai_photo || data.hero_image || '').trim();
+    var _hpOld = String(data.hero_photo || data.portrait || data.ai_photo || data.hero_image || '').trim();
+    var _hp = String(data.photo || '').trim() || _hpOld;   /* 2027: the top card shows the profile picture itself */
+    var _fb2 = ''; try{ if(_hpOld && _hpOld !== _hp) _fb2 = convertDriveLink(_hpOld) || ''; }catch(_e2){}   /* older portrait: used only if the profile picture cannot load */
     // Prefer Google's thumbnail endpoint for Drive photos (most reliable), lh3 as the fallback.
     var _idm = _hp.match(/\/file\/d\/([\w-]{20,})/) || _hp.match(/[?&]id=([\w-]{20,})/) || _hp.match(/\/d\/([\w-]{20,})/);
     var _fid = _idm ? _idm[1] : '';
@@ -9283,8 +9285,8 @@ function renderDashboard(data) {
     if (heroPortrait) {
       if (heroPhotoUrl) {
         heroPortrait.classList.add('has-img');
-        heroPortrait.innerHTML = '<img src="' + heroPhotoUrl + '" alt=""' + (_fb ? (' data-fb="' + _fb + '"') : '') +
-          ' onerror="var fb=this.getAttribute(&quot;data-fb&quot;); if(fb&&this.src!==fb){this.removeAttribute(&quot;data-fb&quot;);this.src=fb;} else {this.parentNode.classList.remove(&quot;has-img&quot;);this.remove();}">';
+        heroPortrait.innerHTML = '<img src="' + heroPhotoUrl + '" alt=""' + (_fb ? (' data-fb="' + _fb + '"') : '') + (_fb2 ? (' data-fb2="' + _fb2 + '"') : '') +
+          ' onerror="var a=this.hasAttribute(&quot;data-fb&quot;)?&quot;data-fb&quot;:&quot;data-fb2&quot;, fb=this.getAttribute(a); this.removeAttribute(a); if(fb&&this.src!==fb){this.src=fb;} else if(this.hasAttribute(&quot;data-fb2&quot;)){var f2=this.getAttribute(&quot;data-fb2&quot;); this.removeAttribute(&quot;data-fb2&quot;); this.src=f2;} else {this.parentNode.classList.remove(&quot;has-img&quot;);this.remove();}">';
       } else { heroPortrait.classList.remove('has-img'); heroPortrait.innerHTML = ''; }
       try{ if(window.Y27CUT && heroPhotoUrl) Y27CUT.run(_fid || _fb || heroPhotoUrl || photoUrl, heroPortrait); }catch(_y27){}   /* 2027: the hero photo is shown as a cut-out */
     }
@@ -27758,7 +27760,7 @@ async function wfhSubmit(btn){
    hard-refresh — "I uploaded it twice and nothing changed." Now every open tab checks the
    server every 10 minutes; when a new build is detected it reloads itself — immediately if
    no task timer is running, or the moment the timer stops (never mid-task). */
-var PORTAL_BUILD='2027-01-02-B';
+var PORTAL_BUILD='2027-01-02-C';
 (function(){
   var pending=false;
   setInterval(function(){
@@ -35274,11 +35276,11 @@ var TA=(function(){
    this browser; a VA who was offline during the update sees it on their next sign-in. Add an entry here (newest
    first) with every build that changes something a VA will notice. */
 var PORTAL_NOTES=[
-  { build:'2027-01-02-B', version:'2027.01.02b', date:'January 2, 2027',
+  { build:'2027-01-02-C', version:'2027.01.02c', date:'January 2, 2027',
     summary:'The portal has a new look for 2027.',
     items:[
       'New colours built on the colour of the year, Aqua Splash, with a dark teal menu on the left.',
-      'Overview has a new top card with your photo. The big card no longer repeats on the other tabs, so each tab starts at its content.',
+      'Overview has a new top card with your profile picture. The big card no longer repeats on the other tabs, so each tab starts at its content.',
       'New sign-in page, loading screen and JMB logo tile. Signing in works the same way.',
       'The camera chip at the top is gone. Your camera rules are unchanged.',
       'Every tab and button is where it was. Only the look changed.'
@@ -43332,7 +43334,8 @@ window.Y27CUT=(function(){
   var V='0.10.14', CDN='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@'+V,
       MODEL='https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite';
   var segP=null, RETRY=7*24*3600*1000;
-  function idOf(x){ x=String(x||''); var m=x.match(/\/file\/d\/([\w-]{20,})/)||x.match(/[?&]id=([\w-]{20,})/)||x.match(/\/d\/([\w-]{20,})/); return m?m[1]:''; }
+  function idOf(x){ x=String(x||'').trim(); if(/^[\w-]{20,}$/.test(x)) return x;   /* already a bare Drive file id */
+    var m=x.match(/\/file\/d\/([\w-]{20,})/)||x.match(/[?&]id=([\w-]{20,})/)||x.match(/\/d\/([\w-]{20,})/); return m?m[1]:''; }
   function db(){ return new Promise(function(ok,no){ try{ var r=indexedDB.open('jmb_y27',1); r.onupgradeneeded=function(){ try{ r.result.createObjectStore('cut'); }catch(e){} }; r.onsuccess=function(){ ok(r.result); }; r.onerror=function(){ no(r.error); }; }catch(e){ no(e); } }); }
   function get(k){ return db().then(function(d){ return new Promise(function(ok){ try{ var q=d.transaction('cut').objectStore('cut').get(k); q.onsuccess=function(){ ok(q.result||null); }; q.onerror=function(){ ok(null); }; }catch(e){ ok(null); } }); }).catch(function(){ return null; }); }
   function put(k,v){ return db().then(function(d){ try{ d.transaction('cut','readwrite').objectStore('cut').put(v,k); }catch(e){} }).catch(function(){}); }
@@ -43371,7 +43374,7 @@ window.Y27CUT=(function(){
       return new Promise(function(ok){ try{ c.toBlob(function(b){ ok(b||null); },'image/png'); }catch(e){ ok(null); } });
     }); });
   }
-  function apply(holder, blob){ try{ var img=holder.querySelector('img'); if(!img) return; img.removeAttribute('onerror'); img.removeAttribute('data-fb'); img.src=URL.createObjectURL(blob); holder.classList.add('y27-cut'); }catch(e){} }
+  function apply(holder, blob){ try{ var img=holder.querySelector('img'); if(!img) return; img.removeAttribute('onerror'); img.removeAttribute('data-fb'); img.removeAttribute('data-fb2'); img.src=URL.createObjectURL(blob); holder.classList.add('y27-cut'); }catch(e){} }
   function run(src, holder){
     try{
       if(!holder || !window.indexedDB) return; holder.classList.remove('y27-cut');
