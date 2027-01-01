@@ -27758,7 +27758,7 @@ async function wfhSubmit(btn){
    hard-refresh — "I uploaded it twice and nothing changed." Now every open tab checks the
    server every 10 minutes; when a new build is detected it reloads itself — immediately if
    no task timer is running, or the moment the timer stops (never mid-task). */
-var PORTAL_BUILD='2027-01-02-A';
+var PORTAL_BUILD='2027-01-02-B';
 (function(){
   var pending=false;
   setInterval(function(){
@@ -35274,7 +35274,7 @@ var TA=(function(){
    this browser; a VA who was offline during the update sees it on their next sign-in. Add an entry here (newest
    first) with every build that changes something a VA will notice. */
 var PORTAL_NOTES=[
-  { build:'2027-01-02-A', version:'2027.01.02a', date:'January 2, 2027',
+  { build:'2027-01-02-B', version:'2027.01.02b', date:'January 2, 2027',
     summary:'The portal has a new look for 2027.',
     items:[
       'New colours built on the colour of the year, Aqua Splash, with a dark teal menu on the left.',
@@ -43336,25 +43336,38 @@ window.Y27CUT=(function(){
   function db(){ return new Promise(function(ok,no){ try{ var r=indexedDB.open('jmb_y27',1); r.onupgradeneeded=function(){ try{ r.result.createObjectStore('cut'); }catch(e){} }; r.onsuccess=function(){ ok(r.result); }; r.onerror=function(){ no(r.error); }; }catch(e){ no(e); } }); }
   function get(k){ return db().then(function(d){ return new Promise(function(ok){ try{ var q=d.transaction('cut').objectStore('cut').get(k); q.onsuccess=function(){ ok(q.result||null); }; q.onerror=function(){ ok(null); }; }catch(e){ ok(null); } }); }).catch(function(){ return null; }); }
   function put(k,v){ return db().then(function(d){ try{ d.transaction('cut','readwrite').objectStore('cut').put(v,k); }catch(e){} }).catch(function(){}); }
+  function del(k){ return db().then(function(d){ try{ d.transaction('cut','readwrite').objectStore('cut').delete(k); }catch(e){} }).catch(function(){}); }
   function imp(u){ return (new Function('u','return import(u)'))(u); }
   function seg(){ if(!segP) segP=imp(CDN+'/vision_bundle.mjs').then(function(m){ return m.FilesetResolver.forVisionTasks(CDN+'/wasm').then(function(fs){
       return m.ImageSegmenter.createFromOptions(fs,{ baseOptions:{ modelAssetPath:MODEL }, runningMode:'IMAGE', outputCategoryMask:false, outputConfidenceMasks:true }); }); });
     segP.catch(function(){ segP=null; }); return segP; }
   function load(u){ return new Promise(function(ok,no){ var im=new Image(); im.crossOrigin='anonymous'; im.onload=function(){ ok(im); }; im.onerror=function(){ no(new Error('img')); }; im.src=u; }); }
   function make(fid){
-    return load('https://lh3.googleusercontent.com/d/'+fid+'=w900').then(function(im){ return seg().then(function(sg){
+    var U='https://lh3.googleusercontent.com/d/'+fid;
+    return load(U+'=w1600').catch(function(){ return load(U+'=w900'); }).then(function(im){ return seg().then(function(sg){
       var res=sg.segment(im), masks=res&&res.confidenceMasks; if(!masks||!masks.length) return null;
-      var m=masks[masks.length-1], f=m.getAsFloat32Array(), mw=m.width, mh=m.height, sum=0, i;
+      var m=masks[masks.length-1], f=m.getAsFloat32Array(), mw=m.width, mh=m.height, sum=0, i, x, y, r, k, p;
       for(i=0;i<f.length;i+=53) sum+=f[i];
       var mean=sum/Math.ceil(f.length/53), flip=(f[Math.floor(.55*mh)*mw+Math.floor(.5*mw)]<0.5);
       if(flip) mean=1-mean;
       if(!(mean>0.08 && mean<0.9)){ try{ m.close(); }catch(e){} return null; }   // no clear person in the photo — keep the framed portrait
-      var mc=document.createElement('canvas'); mc.width=mw; mc.height=mh; var mx=mc.getContext('2d'), id=mx.createImageData(mw,mh), p;
-      for(i=0;i<f.length;i++){ p=flip?1-f[i]:f[i]; p=(p-0.35)/0.4; p=p<0?0:(p>1?1:p); p=p*p*(3-2*p); id.data[i*4]=255; id.data[i*4+1]=255; id.data[i*4+2]=255; id.data[i*4+3]=Math.round(p*255); }
-      mx.putImageData(id,0,0); try{ m.close(); }catch(e){}
-      var Hh=640, Ww=Math.max(1,Math.round(im.naturalWidth*Hh/im.naturalHeight)), c=document.createElement('canvas'); c.width=Ww; c.height=Hh;
-      var x=c.getContext('2d'); x.imageSmoothingEnabled=true; try{ x.imageSmoothingQuality='high'; }catch(e){}
-      x.drawImage(mc,0,0,Ww,Hh); x.globalCompositeOperation='source-in'; x.drawImage(im,0,0,Ww,Hh);
+      /* the model works on a 256 px grid: bring the mask back to that grid, soften it there, then scale it up — a smooth outline, not stair-steps */
+      var s=Math.max(1,Math.round(Math.max(mw,mh)/256)), gw=Math.ceil(mw/s), gh=Math.ceil(mh/s), g=new Float32Array(gw*gh), n=new Uint32Array(gw*gh), t=new Float32Array(gw*gh), ru, rd;
+      for(y=0;y<mh;y++){ k=((y/s)|0)*gw; r=y*mw; for(x=0;x<mw;x++){ i=k+((x/s)|0); g[i]+=f[r+x]; n[i]++; } }
+      try{ m.close(); }catch(e){}
+      for(i=0;i<g.length;i++){ g[i]=g[i]/(n[i]||1); if(flip) g[i]=1-g[i]; }
+      for(y=0;y<gh;y++){ r=y*gw; for(x=0;x<gw;x++) t[r+x]=(g[r+(x>0?x-1:0)]+2*g[r+x]+g[r+(x<gw-1?x+1:x)])/4; }
+      for(y=0;y<gh;y++){ r=y*gw; ru=(y>0?y-1:0)*gw; rd=(y<gh-1?y+1:y)*gw; for(x=0;x<gw;x++) g[r+x]=(t[ru+x]+2*t[r+x]+t[rd+x])/4; }
+      var mc=document.createElement('canvas'); mc.width=gw; mc.height=gh; var mx=mc.getContext('2d'), id=mx.createImageData(gw,gh);
+      for(i=0;i<g.length;i++){ id.data[i*4]=255; id.data[i*4+1]=255; id.data[i*4+2]=255; id.data[i*4+3]=Math.round(g[i]*255); }
+      mx.putImageData(id,0,0);
+      /* full size of the photo (up to 1280 px) so it stays sharp on high-density screens */
+      var Hh=Math.min(1280, im.naturalHeight), Ww=Math.max(1,Math.round(im.naturalWidth*Hh/im.naturalHeight)), c=document.createElement('canvas'); c.width=Ww; c.height=Hh;
+      var cx=c.getContext('2d',{ willReadFrequently:true }); cx.imageSmoothingEnabled=true; try{ cx.imageSmoothingQuality='high'; }catch(e){}
+      cx.drawImage(mc,0,0,gw,gh,0,0,Ww*(gw*s/mw),Hh*(gh*s/mh));
+      var md=cx.getImageData(0,0,Ww,Hh), a=md.data;
+      for(i=3;i<a.length;i+=4){ p=(a[i]/255-0.44)/0.18; p=p<0?0:(p>1?1:p); p=p*p*(3-2*p); a[i]=Math.round(p*255); a[i-1]=255; a[i-2]=255; a[i-3]=255; }
+      cx.putImageData(md,0,0); cx.globalCompositeOperation='source-in'; cx.drawImage(im,0,0,Ww,Hh);
       return new Promise(function(ok){ try{ c.toBlob(function(b){ ok(b||null); },'image/png'); }catch(e){ ok(null); } });
     }); });
   }
@@ -43363,7 +43376,7 @@ window.Y27CUT=(function(){
     try{
       if(!holder || !window.indexedDB) return; holder.classList.remove('y27-cut');
       var fid=idOf(src); if(!fid){ holder.removeAttribute('data-y27'); return; }
-      var key=fid+'|v1'; holder.setAttribute('data-y27', key);
+      var key=fid+'|v2'; holder.setAttribute('data-y27', key); del(fid+'|v1');   /* v1 was a smaller, softer cut-out */
       get(key).then(function(rec){
         if(holder.getAttribute('data-y27')!==key) return;
         if(rec && rec.b){ apply(holder, rec.b); return; }
